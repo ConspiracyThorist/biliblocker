@@ -27,11 +27,14 @@ export interface CardInfo {
    * 凡是 goto 不是普通视频（av/bv）也不属于直播/漫画/广告的，都归到这里。
    */
   isPromo: boolean;
+  /** 番剧 / 国创 / 影视卡（goto=bangumi|ogv|cinema|film） */
+  isBangumi: boolean;
 }
 
 /** 普通视频的 goto 值；其它值一律视为推广位（专栏/课程/活动/番剧推广等） */
 // 普通视频只有 av/bv；番剧、国创、影视（bangumi/ogv/cinema）都归到推广位，直播单独有开关
 const NORMAL_GOTO = new Set(['av', 'bv', 'cm', 'ad', 'live']);
+const BANGUMI_GOTO = new Set(['bangumi', 'ogv', 'cinema', 'film']);
 
 /** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */export function parseDuration(s: string | null | undefined): number | null {
   if (!s) return null;
@@ -84,6 +87,7 @@ export function normFeedItem(it: unknown): CardInfo | null {
     isAd: goto === 'ad' || !!node.ad_info || !!node.is_ad,
     tags: Array.isArray(node.tags) ? node.tags.map((t: any) => String(t?.tag_name ?? t ?? '')).filter(Boolean) : [],
     isManga: goto === 'cm' || !!node.cm_info || !!node.comic_info,
-    isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()),
+    isBangumi: BANGUMI_GOTO.has(String(goto).toLowerCase()),
+    isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()) && !BANGUMI_GOTO.has(String(goto).toLowerCase()),
   };
 }
