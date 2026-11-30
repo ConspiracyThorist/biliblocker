@@ -178,6 +178,20 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
     place(card);
   };
 
+  /**
+   * 只在卡片**左半边**触发。
+   *
+   * 右半边留给 B 站自己：右上角是「稍后再看」，指针停在封面上还会起悬停预览。
+   * 浮层只占左半区，右边这些原生功能就不会被挡。
+   */
+  const inLeftHalf = (card: Element, event: Event): boolean => {
+    const x = (event as MouseEvent).clientX;
+    if (typeof x !== 'number' || Number.isNaN(x)) return true; // 拿不到坐标时按老行为放行
+    const rect = card.getBoundingClientRect();
+    if (!rect.width) return true;
+    return x < rect.left + rect.width / 2;
+  };
+
   const onOver = (event: Event): void => {
     if (stopped) return;
     const target = event.target as Element | null;
@@ -191,12 +205,24 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
       hide();
       return;
     }
-    if (!card || card === current) return;
+    if (!card) return;
+    // 右半边：收起并让位给 B 站的原生交互
+    if (!inLeftHalf(card, event)) {
+      if (card === current) hide();
+      return;
+    }
+    if (card === current) return;
     if (timer) clearTimeout(timer);
     current = card;
     timer = setTimeout(() => {
       if (current === card) draw(card);
     }, delay);
+  };
+
+  /** 在同一张卡里从左半边滑到右半边时也要收起，否则浮层会一直挂着 */
+  const onMove = (event: Event): void => {
+    if (stopped || !current) return;
+    if (!inLeftHalf(current, event)) hide();
   };
 
   const onOut = (event: Event): void => {
@@ -213,6 +239,7 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
   const onScroll = (): void => hide();
 
   doc.addEventListener?.('mouseover', onOver, true);
+  doc.addEventListener?.('mousemove', onMove, true);
   doc.addEventListener?.('mouseout', onOut, true);
   doc.defaultView?.addEventListener?.('scroll', onScroll, { passive: true });
 
