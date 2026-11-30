@@ -17,6 +17,15 @@ const TITLE_SELECTORS = ['.bili-video-card__info--tit', 'h3[class*="tit"]', 'a[t
 
 const STYLE_ID = 'zbb-style';
 
+/**
+ * B 站首页的「加载更多」锚点。绝对不能隐藏它：
+ * 它是信息流继续加载的触发点，隐藏后页面就停在第一批卡片，再怎么滚都不出新内容。
+ */
+const LOAD_ANCHOR = '.load-more-anchor, [class*="load-more"], [class*="loadmore"]';
+
+/** 元素本身是加载锚点，或者包着加载锚点 */
+export const isLoadAnchor = (el: Element): boolean => el.matches(LOAD_ANCHOR) || !!el.querySelector(LOAD_ANCHOR);
+
 export interface ScannerOptions {
   settings: () => Settings;
   hot: () => HotEntry[];
@@ -45,11 +54,18 @@ export function extractTitle(card: Element): string {
  */
 export function hideCard(card: Element): void {
   const target = layoutItemOf(card);
+  // 兜底：任何包含「加载更多」锚点的元素都不藏
+  if (isLoadAnchor(target)) return;
 
-  // 直接用内联样式隐藏：避免一条全局 [data-zbb] 规则影响到别处，
-  // 也避免某些布局里父级被整块摘掉导致邻列错位
+  /*
+   * 不用 display:none：B 站首页的「加载更多」是靠最后一张卡的位�置算的，
+   * 一旦把末尾的卡设成 display:none，它的 offsetTop 变 0，判定永远不成立，
+   * 信息流就卡在第一批不动了（实测滚动几屏都不出新卡）。
+   * 改成「原地占位但高度归零」：仍在文档流里，offsetTop 正常，视觉上不占空间。
+   */
   if (target instanceof HTMLElement) {
-    target.style.setProperty('display', 'none', 'important');
+    target.style.setProperty('visibility', 'hidden', 'important');
+    target.style.setProperty('pointer-events', 'none', 'important');
   }
   target.setAttribute('data-zbb', '1');
   flattenRowMargins(target);
@@ -187,6 +203,8 @@ export function startScanner(opts: ScannerOptions): Scanner {
     // 只处理最外层卡片：B 站卡片内部还有一堆 class 带 card 的包裹层
     //（__wrap / __info / __mask 等），逐个判会重复隐藏、把广告卡拆成碎片
     if (card !== card.closest(CARD_SEL)) return;
+    // 加载锚点本身（或包着它）永远不处理
+    if (isLoadAnchor(card)) return;
     // onCard 每轮都跑（幂等）：其它脚本重绘卡片时，按钮能被补回来
     if (opts.onCard?.(card) === true) return;
     if (!canMatch) return;
