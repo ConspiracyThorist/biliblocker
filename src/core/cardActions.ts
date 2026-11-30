@@ -64,7 +64,7 @@ const CSS = `
 
 export function installCardActions(opts: CardActionsOptions): CardActionsHandle {
   const doc = opts.doc ?? document;
-  const delay = opts.delay ?? 120;
+  const delay = opts.delay ?? 90;
 
   if (!doc.getElementById(STYLE_ID)) {
     const style = doc.createElement('style');
@@ -239,10 +239,14 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
       return;
     }
     if (card === current) return;
-    // 换到另一张卡：先把上一张的浮层收掉。
-    // 否则快速扫过一排卡片时，上一张的浮层会一直挂在那儿，看起来像「卡住了」。
-    if (host.style.display !== 'none') collapse();
     if (timer) clearTimeout(timer);
+    // 浮层已经展开时，换卡直接换内容 —— 不再「收起 → 等延迟 → 弹出」，
+    // 那样快速扫过一排卡片会一顿一顿的。
+    if (host.style.display !== 'none') {
+      current = card;
+      draw(card);
+      return;
+    }
     current = card;
     timer = setTimeout(() => {
       if (current === card) draw(card);
