@@ -85,6 +85,17 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
     current = null;
   };
 
+  /**
+   * 只收起、不忘记当前卡片。
+   *
+   * 指针在卡片内滑到右半边时用这个：浮层收起来让位给 B 站原生交互，
+   * 但「当前卡片」还记着，滑回左边能立刻再弹出来。
+   */
+  const collapse = (): void => {
+    if (timer) clearTimeout(timer);
+    host.style.display = 'none';
+  };
+
   const place = (card: Element): void => {
     const rect = card.getBoundingClientRect();
     const width = host.offsetWidth || 220;
@@ -208,7 +219,7 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
     if (!card) return;
     // 右半边：收起并让位给 B 站的原生交互
     if (!inLeftHalf(card, event)) {
-      if (card === current) hide();
+      if (card === current) collapse();
       return;
     }
     if (card === current) return;
@@ -220,9 +231,29 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
   };
 
   /** 在同一张卡里从左半边滑到右半边时也要收起，否则浮层会一直挂着 */
+  /**
+   * 指针在卡片内移动时的判定。
+   *
+   * 两个坑：
+   *  1. 浮层可能比卡片右半边还宽，指针移到浮层上时不能按「右半边」收起，
+   *     否则右侧那些标签永远点不到；
+   *  2. 从左边滑到右边收起后，再滑回左边要能重新出来（mouseover 只在跨元素时触发）。
+   */
   const onMove = (event: Event): void => {
     if (stopped || !current) return;
-    if (!inLeftHalf(current, event)) hide();
+    const target = event.target as Element | null;
+    if (target && typeof target.closest === 'function' && target.closest(`#${HOST_ID}`)) return;
+    const card = current;
+    if (!inLeftHalf(card, event)) {
+      collapse();
+      return;
+    }
+    if (host.style.display !== 'block') {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (current === card) draw(card);
+      }, 0);
+    }
   };
 
   const onOut = (event: Event): void => {
