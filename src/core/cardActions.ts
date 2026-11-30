@@ -182,7 +182,7 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
           })
           .catch(() => {
             if (current === card) {
-              tip.textContent = '标签拿不到';
+              tip.textContent = '标签加载失败';
             }
           });
       }

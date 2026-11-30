@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.2
+// @version      0.6.3
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -614,7 +614,7 @@
             if (current === card) render(words);
           }).catch(() => {
             if (current === card) {
-              tip.textContent = "标签拿不到";
+              tip.textContent = "标签加载失败";
             }
           });
         }
@@ -2338,7 +2338,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.2</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.3</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2531,7 +2531,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${group("bvids", "BV 号", chips(r.bvids, "bvids"), r.bvids.length)}
       ${group("partitions", "分区", partitionPresets(r.partitions) + chips(r.partitions, "partitions"), r.partitions.length)}
       ${group("allowKeywords", "白名单", chips(r.allowKeywords, "allowKeywords"), r.allowKeywords.length)}
-      ${group("tags", "标签（联网查得）", chips(r.tags, "tags"), r.tags.length)}
+      ${group("tags", "标签", chips(r.tags, "tags"), r.tags.length)}
       ${group(
         "thresholds",
         "数值阈值",
@@ -2548,9 +2548,9 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         "cardTypes",
         "卡片类型",
         `<div class="zbb-gbody block" style="padding:0">
-          <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? "on" : ""}" data-act="toggle-rule" data-key="hideAd"></button></div>
-          <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? "on" : ""}" data-act="toggle-rule" data-key="hideLive"></button></div>
-          <div class="zbb-row" style="border:0"><span class="label">角标卡 ${q("左上角带这些角标的卡片：漫画、番剧、国创、专栏、活动…，点一下开关某一类")}</span>
+          <div class="zbb-row"><span class="label">广告卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? "on" : ""}" data-act="toggle-rule" data-key="hideAd"></button></div>
+          <div class="zbb-row"><span class="label">直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? "on" : ""}" data-act="toggle-rule" data-key="hideLive"></button></div>
+          <div class="zbb-row" style="border:0"><span class="label">左上角标卡 ${q("左上角带这些角标的卡片，点一下开关某一类；「全开 / 全关」可一键切换")}</span>
             <span class="zbb-num" style="font-size:11px;color:#7d838c">${r.badgeKinds.length}/${KNOWN_BADGES.size}</span>
             <span class="zbb-spacer"></span>
             <button class="zbb-btn sm ghost" data-act="badge-all" data-mode="on">全开</button>
@@ -2567,7 +2567,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">启用评论区过滤</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.enabled ? "on" : ""}" data-act="toggle-cmt" data-key="enabled"></button></div>
           <div class="zbb-row"><span class="label">AI 总结机器人</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.hideBot ? "on" : ""}" data-act="toggle-cmt" data-key="hideBot"></button></div>
-          <div class="zbb-row"><span class="label">默认头像 / 非会员</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.hideNoFace ? "on" : ""}" data-act="toggle-cmt" data-key="hideNoFace"></button></div>
+          <div class="zbb-row"><span class="label">默认头像 / 无头像</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.hideNoFace ? "on" : ""}" data-act="toggle-cmt" data-key="hideNoFace"></button></div>
           <div class="zbb-row"><span class="label">带货导流评论</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.hideAd ? "on" : ""}" data-act="toggle-cmt" data-key="hideAd"></button></div>
           <div class="zbb-row"><span class="label">纯表情 / 纯 @</span><span class="zbb-spacer"></span><button class="zbb-tgl ${st.settings.comments.hideEmojiOnly ? "on" : ""}" data-act="toggle-cmt" data-key="hideEmojiOnly"></button></div>
          </div>`
@@ -2582,7 +2582,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ];
       return `
       <div class="zbb-card">
-        <div class="zbb-eyebrow">知乎搬运匹配强度</div>
+        <div class="zbb-eyebrow">搬运视频匹配强度</div>
         <div class="zbb-modes">
           ${modes.map(
         (m) => `<button class="zbb-mode ${Math.abs(s.threshold - m.n) < 5e-3 ? "on" : ""}" data-act="mode" data-n="${m.n}"><b>${m.name}</b><span>${m.n}</span></button>`
@@ -2593,19 +2593,19 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       <div class="zbb-sect"><h4>通用</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
         <div class="zbb-row"><div><div class="label">启用拦截</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.enabled ? "on" : ""}" data-act="toggle" data-key="enabled"></button></div>
-        <div class="zbb-row"><div><div class="label">UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? "on" : ""}" data-act="toggle" data-key="upBlockEnabled"></button></div>
-        <div class="zbb-row"><div class="label">匿名贡献 UP 编号 ${q("只上传 UP 编号与昵称，不含任何账号信息")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
+        <div class="zbb-row"><div><div class="label">按 UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? "on" : ""}" data-act="toggle" data-key="upBlockEnabled"></button></div>
+        <div class="zbb-row"><div class="label">匿名上报 UP 编号 ${q("只上传 UP 编号与昵称，不含任何账号信息")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
         <div class="zbb-row"><div class="label">评论区大图预加载 ${q("滚到图片附近就缓存原图，点开秒开；会多花一点流量")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? "on" : ""}" data-act="toggle" data-key="preloadCommentImages"></button></div>
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
-        <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片上时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
-        <div class="zbb-row"><div class="label">卡片悬停标签 ${q("显示这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片左半边时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停标签 ${q("左半边悬停时列出这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
-        <div class="zbb-row"><div><div class="label">保留天数</div></div><span class="zbb-spacer"></span><span class="zbb-num">${s.poolDays} 天</span></div>
-        <div class="zbb-row"><div><div class="label">条目上限</div></div><span class="zbb-spacer"></span><span class="zbb-num">${s.poolMax}</span></div>
+        <div class="zbb-row"><div><div class="label">题库保留天数</div></div><span class="zbb-spacer"></span><span class="zbb-num">${s.poolDays} 天</span></div>
+        <div class="zbb-row"><div><div class="label">题库条目上限</div></div><span class="zbb-spacer"></span><span class="zbb-num">${s.poolMax}</span></div>
         <div class="zbb-row"><div><div class="label">当前题库</div></div><span class="zbb-spacer"></span><span class="zbb-num">${st.poolCount} 条</span></div>
-        <div class="zbb-row" style="padding-bottom:6px"><div><div class="label">远端题库源</div></div><span class="zbb-spacer"></span></div>
+        <div class="zbb-row" style="padding-bottom:6px"><div><div class="label">题库来源</div></div><span class="zbb-spacer"></span></div>
         <input id="zbb-seed-url" value="${esc(s.remoteSeedUrls[0] ?? "")}" placeholder="留空则不启用远端题库"
           style="width:100%;margin:2px 0 10px;background:#141518;border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;font-size:11.5px;padding:6px 8px;outline:none">
         <div class="zbb-row" style="border:0;padding:0 0 10px">
