@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.7.0
+// @version      1.8.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -2295,7 +2295,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.7.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.8.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2507,7 +2507,12 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? "on" : ""}" data-act="toggle-rule" data-key="hideAd"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? "on" : ""}" data-act="toggle-rule" data-key="hideLive"></button></div>
-          <div class="zbb-row" style="border:0"><span class="label">角标卡 ${q("左上角带这些角标的卡片：漫画、番剧、国创、专栏、活动…，点一下开关某一类")}</span></div>
+          <div class="zbb-row" style="border:0"><span class="label">角标卡 ${q("左上角带这些角标的卡片：漫画、番剧、国创、专栏、活动…，点一下开关某一类")}</span>
+            <span class="zbb-num" style="font-size:11px;color:#7d838c">${r.badgeKinds.length}/${KNOWN_BADGES.size}</span>
+            <span class="zbb-spacer"></span>
+            <button class="zbb-btn sm ghost" data-act="badge-all" data-mode="on">全开</button>
+            <button class="zbb-btn sm ghost" data-act="badge-all" data-mode="off" style="margin-left:6px">全关</button>
+          </div>
           <div class="zbb-quick-kinds" style="padding:0 11px 10px">${[...KNOWN_BADGES].map(
           (name) => `<button class="zbb-kchip${r.badgeKinds.includes(name) ? " on" : ""}" data-act="toggle-badge" data-name="${esc(name)}">${esc(name)}</button>`
         ).join("")}</div>
@@ -2676,6 +2681,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
         body?.classList.toggle("zbb-hidden");
         el.querySelector(".chev").textContent = body?.classList.contains("zbb-hidden") ? "›" : "⌄";
+        return;
+      }
+      if (act === "badge-all") {
+        const mode = el.dataset.mode === "off" ? "off" : "on";
+        patchRules({ badgeKinds: mode === "on" ? [...KNOWN_BADGES] : [] });
         return;
       }
       if (act === "toggle-badge") {
