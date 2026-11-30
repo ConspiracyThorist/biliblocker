@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.3.1
+// @version      1.4.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -365,6 +365,12 @@
     }
     return target;
   }
+  function unhideAll(doc = document) {
+    doc.querySelectorAll('[data-zbb="1"]').forEach((el) => {
+      el.removeAttribute("data-zbb");
+      if (el instanceof HTMLElement) el.style.removeProperty("display");
+    });
+  }
   function ensureStyle(doc = document) {
     if (doc.getElementById(STYLE_ID)) return;
     const style = doc.createElement("style");
@@ -374,7 +380,6 @@
     if (!root) return;
     root.appendChild(style);
   }
-  var UP_STYLE_ID = "zbb-up-style";
   function cardOwner(card) {
     const link = card.querySelector('a[href*="space.bilibili.com"]');
     const href = link?.getAttribute("href") ?? "";
@@ -382,83 +387,6 @@
     if (!mid) return null;
     const name = card.querySelector('.bili-video-card__info--author, .up-name, [class*="author"]')?.textContent?.trim() ?? "";
     return { mid, name: name.slice(0, 40) };
-  }
-  function ensureUpStyle(doc) {
-    if (doc.getElementById(UP_STYLE_ID)) return;
-    const style = doc.createElement("style");
-    style.id = UP_STYLE_ID;
-    style.textContent = `
-[data-zbb-up] {
-  /* 左上角：B 站自己的「稍后观看」等在右上角，这里避开它，也避开其它净化脚本的按钮 */
-  position: absolute; top: 6px; left: 6px; right: auto; z-index: 2147483000;
-  padding: 3px 8px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,.28);
-  background: rgba(20,22,27,.82); color: #fff;
-  font: 11px/1.4 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  opacity: 0; transition: opacity .15s; backdrop-filter: blur(6px);
-  /* 只让自己可点，不挡住卡片的其它交互 */
-  pointer-events: auto; contain: layout style;
-}
-.bili-video-card:hover [data-zbb-up],
-.feed-card:hover [data-zbb-up],
-a:hover > [data-zbb-up],
-[data-zbb-up]:hover { opacity: 1; }
-[data-zbb-up]:hover { border-color: #fb7299; color: #fb7299; }
-`;
-    const root = doc.head ?? doc.documentElement;
-    if (!root) return;
-    root.appendChild(style);
-  }
-  var guardedDocs = /* @__PURE__ */ new WeakSet();
-  function guardUpButtonClicks(doc) {
-    if (guardedDocs.has(doc)) return;
-    guardedDocs.add(doc);
-    const stop = (event) => {
-      const target = event.target;
-      if (!target || typeof target.closest !== "function") return;
-      if (!target.closest("[data-zbb-up]")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation?.();
-    };
-    for (const type of ["pointerdown", "mousedown", "click"]) {
-      doc.addEventListener(type, stop, true);
-    }
-  }
-  function attachUpButton(card, owner, onBlock) {
-    if (card.querySelector("[data-zbb-up]")) return;
-    if (!card.textContent || card.textContent.trim().length < 2) return;
-    ensureUpStyle(card.ownerDocument ?? document);
-    const cover = card.querySelector(
-      '.bili-video-card__cover, [class*="bili-video-card__cover"], .bili-cover, [class*="cover"], .pic'
-    );
-    if (!cover) return;
-    if (/skeleton/i.test(String(cover.className))) return;
-    const box = cover;
-    if (box.clientWidth < 40 || box.clientHeight < 40) return;
-    const host = box;
-    try {
-      const pos = getComputedStyle(host).position;
-      if (!pos || pos === "static") return;
-    } catch {
-      return;
-    }
-    const btn = document.createElement("button");
-    btn.setAttribute("data-zbb-up", "1");
-    btn.textContent = "屏蔽此 UP";
-    btn.title = `把 ${owner.name || owner.mid} 加入 UP 库，此后其视频不再出现在首页`;
-    guardUpButtonClicks(card.ownerDocument ?? document);
-    const swallow = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    btn.addEventListener("pointerdown", swallow);
-    btn.addEventListener("mousedown", swallow);
-    btn.addEventListener("click", (event) => {
-      swallow(event);
-      onBlock(owner);
-    });
-    host.appendChild(btn);
   }
   function startScanner(opts) {
     let seen = /* @__PURE__ */ new WeakSet();
@@ -539,6 +467,206 @@ a:hover > [data-zbb-up],
         if (timer) window.clearTimeout(timer);
       }
     };
+  }
+
+  // src/core/cardActions.ts
+  var STYLE_ID2 = "zbb-hover-style";
+  var HOST_ID = "zbb-hover";
+  var CSS = `
+#${HOST_ID}{
+  position:fixed;z-index:2147483000;display:none;
+  min-width:180px;max-width:300px;padding:8px;
+  border:1px solid rgba(255,255,255,.12);border-radius:10px;
+  background:rgba(24,26,31,.96);color:#e8eaee;
+  box-shadow:0 10px 28px rgba(0,0,0,.45);backdrop-filter:blur(8px);
+  font:12px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+}
+#${HOST_ID} .row{display:flex;gap:6px;align-items:center}
+#${HOST_ID} button{
+  border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8eaee;
+  border-radius:8px;padding:4px 9px;font:inherit;cursor:pointer;
+}
+#${HOST_ID} button:hover{border-color:#fb7299;color:#fb7299}
+#${HOST_ID} button.primary{background:rgba(251,114,153,.16);border-color:rgba(251,114,153,.5);color:#fb7299}
+#${HOST_ID} .up{font-size:11px;color:#9aa0a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+#${HOST_ID} .tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+#${HOST_ID} .tag{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.14);cursor:pointer;color:#c9ced6}
+#${HOST_ID} .tag:hover{border-color:#fb7299;color:#fb7299}
+#${HOST_ID} .tip{font-size:11px;color:#8b9099;margin-top:6px}
+`;
+  function installCardActions(opts) {
+    const doc = opts.doc ?? document;
+    const delay = opts.delay ?? 120;
+    if (!doc.getElementById(STYLE_ID2)) {
+      const style = doc.createElement("style");
+      style.id = STYLE_ID2;
+      style.textContent = CSS;
+      (doc.head ?? doc.documentElement).appendChild(style);
+    }
+    const host = doc.createElement("div");
+    host.id = HOST_ID;
+    doc.documentElement.appendChild(host);
+    const cache2 = /* @__PURE__ */ new Map();
+    let current = null;
+    let timer = null;
+    let stopped = false;
+    const hide = () => {
+      if (timer) clearTimeout(timer);
+      host.style.display = "none";
+      current = null;
+    };
+    const place = (card) => {
+      const rect = card.getBoundingClientRect();
+      const width = host.offsetWidth || 220;
+      const height = host.offsetHeight || 60;
+      const left = Math.min(Math.max(8, rect.left + 8), Math.max(8, (host.ownerDocument?.defaultView?.innerWidth ?? 1280) - width - 8));
+      const top = rect.top + height + 16 > (host.ownerDocument?.defaultView?.innerHeight ?? 800) ? Math.max(8, rect.top - height - 8) : rect.top + 8;
+      host.style.left = `${left}px`;
+      host.style.top = `${top}px`;
+    };
+    const draw = (card) => {
+      const st = opts.settings();
+      const owner = st.showCardActions ? opts.ownerOf(card) : void 0;
+      const bvid = st.showCardTags ? opts.bvidOf(card) : "";
+      if (!owner && !bvid) {
+        host.style.display = "none";
+        return;
+      }
+      host.innerHTML = "";
+      if (owner) {
+        const row = doc.createElement("div");
+        row.className = "row";
+        const name = doc.createElement("span");
+        name.className = "up";
+        name.textContent = owner.name || String(owner.mid);
+        name.title = name.textContent;
+        const block = doc.createElement("button");
+        block.className = "primary";
+        block.textContent = "屏蔽此 UP";
+        block.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          opts.onBlockUp(owner);
+          hide();
+        });
+        row.append(name, block);
+        host.append(row);
+      }
+      if (bvid) {
+        const tags = doc.createElement("div");
+        tags.className = "tags";
+        const tip = doc.createElement("div");
+        tip.className = "tip";
+        tip.textContent = "加载标签…";
+        host.append(tags, tip);
+        const render = (words) => {
+          tip.remove();
+          if (!words.length) {
+            tip.textContent = "这个视频没有标签";
+            host.append(tip);
+            return;
+          }
+          for (const word of words) {
+            const chip = doc.createElement("span");
+            chip.className = "tag";
+            chip.textContent = word;
+            chip.title = `把「${word}」加进屏蔽词`;
+            chip.addEventListener("click", (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              opts.onAddKeyword(word);
+              chip.remove();
+            });
+            tags.append(chip);
+          }
+        };
+        const hit = cache2.get(bvid);
+        if (hit) render(hit);
+        else {
+          opts.fetchTags(bvid).then((words) => {
+            cache2.set(bvid, words);
+            if (current === card) render(words);
+          }).catch(() => {
+            if (current === card) {
+              tip.textContent = "标签拿不到";
+            }
+          });
+        }
+      }
+      host.style.display = "block";
+      place(card);
+    };
+    const onOver = (event) => {
+      if (stopped) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (target.closest(`#${HOST_ID}`)) return;
+      const card = target.closest(opts.cardSelector);
+      const st = opts.settings();
+      if (!st.showCardActions && !st.showCardTags) {
+        hide();
+        return;
+      }
+      if (!card || card === current) return;
+      if (timer) clearTimeout(timer);
+      current = card;
+      timer = setTimeout(() => {
+        if (current === card) draw(card);
+      }, delay);
+    };
+    const onOut = (event) => {
+      const target = event.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (!target.closest(opts.cardSelector)) return;
+      const to = event.relatedTarget;
+      if (to && typeof to.closest === "function" && to.closest(`#${HOST_ID}`)) return;
+      if (to && typeof to.closest === "function" && to.closest(opts.cardSelector) === current) return;
+      hide();
+    };
+    const onScroll = () => hide();
+    doc.addEventListener?.("mouseover", onOver, true);
+    doc.addEventListener?.("mouseout", onOut, true);
+    doc.defaultView?.addEventListener?.("scroll", onScroll, { passive: true });
+    return {
+      refresh: () => {
+        if (current) draw(current);
+      },
+      stop: () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        doc.removeEventListener?.("mouseover", onOver, true);
+        doc.removeEventListener?.("mouseout", onOut, true);
+        doc.defaultView?.removeEventListener?.("scroll", onScroll);
+        host.remove();
+        doc.getElementById(STYLE_ID2)?.remove();
+      }
+    };
+  }
+  function bvidFromCard(card) {
+    const href = card.querySelector('a[href*="/video/"]')?.getAttribute("href") ?? "";
+    return (href.match(/\/video\/(BV[0-9A-Za-z]+)/) ?? [])[1] ?? "";
+  }
+
+  // src/core/tags.ts
+  var ENDPOINT = "https://api.bilibili.com/x/tag/archive/tags?bvid=";
+  var cache = /* @__PURE__ */ new Map();
+  async function request(bvid) {
+    const res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
+      credentials: "omit",
+      signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5e3) : void 0
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    if (json.code !== 0 || !Array.isArray(json.data)) return [];
+    return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, 12);
+  }
+  function fetchVideoTags(bvid) {
+    if (!bvid) return Promise.resolve([]);
+    const hit = cache.get(bvid);
+    if (hit) return hit;
+    const task = request(bvid).catch(() => []);
+    cache.set(bvid, task);
+    return task;
   }
 
   // src/core/rules/card.ts
@@ -1698,7 +1826,10 @@ a:hover > [data-zbb-up],
     rules: DEFAULT_RULES,
     // 评论过滤默认关：它依赖 B 站组件内部数据结构，默认不开启更稳妥
     comments: DEFAULT_COMMENT_RULES,
-    preloadCommentImages: true
+    preloadCommentImages: true,
+    showPill: true,
+    showCardActions: true,
+    showCardTags: true
   };
   var MODES = [
     { id: "conservative", name: "保守", threshold: 0.86, hint: "只拦照搬" },
@@ -1870,8 +2001,8 @@ a:hover > [data-zbb-up],
   }
 
   // src/core/panel.ts
-  var STYLE_ID2 = "zbb-panel-style";
-  var CSS = `
+  var STYLE_ID3 = "zbb-panel-style";
+  var CSS2 = `
 .zbb-panel{
   --bg:#16171a; --panel:#1b1c20; --surface:#22242a; --surface2:#272a31;
   --line:#2c2f36; --line-soft:#24272d;
@@ -2023,10 +2154,10 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
   }
   function mountPanel(opts) {
     const doc = opts.mount.ownerDocument ?? document;
-    if (!doc.getElementById(STYLE_ID2)) {
+    if (!doc.getElementById(STYLE_ID3)) {
       const style = doc.createElement("style");
-      style.id = STYLE_ID2;
-      style.textContent = CSS;
+      style.id = STYLE_ID3;
+      style.textContent = CSS2;
       (doc.head ?? doc.documentElement).appendChild(style);
     }
     const root = doc.createElement("div");
@@ -2044,7 +2175,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2286,6 +2417,9 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         <div class="zbb-row"><div><div class="label">UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? "on" : ""}" data-act="toggle" data-key="upBlockEnabled"></button></div>
         <div class="zbb-row"><div class="label">匿名贡献 UP 编号 ${q("只上传 UP 编号与昵称，不含任何账号信息")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
         <div class="zbb-row"><div class="label">评论区大图预加载 ${q("滚到图片附近就缓存原图，点开秒开；会多花一点流量")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? "on" : ""}" data-act="toggle" data-key="preloadCommentImages"></button></div>
+        <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片上时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停标签 ${q("显示这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -3343,7 +3477,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       });
     }
   });
-  startScanner({
+  var scanner = startScanner({
     settings: () => state.settings,
     hot: () => allEntries(),
     onCard: (card) => {
@@ -3371,10 +3505,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         hideCard(card);
         return true;
       }
-      attachUpButton(card, owner, (o) => {
-        addUp(o.mid, o.name);
-        hideCard(card);
-      });
       return false;
     },
     onHit: (biliTitle, result) => {
@@ -3388,8 +3518,46 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       });
     }
   });
+  function addKeyword(word) {
+    const w = word.trim();
+    if (!w) return;
+    const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+    if (rules.keywords.includes(w)) return;
+    const next = { ...rules, keywords: [...rules.keywords, w] };
+    state.settings = { ...state.settings, rules: next };
+    saveSettings({ rules: next });
+    rebuild();
+    unhideAll();
+    scanner?.rescan();
+    widget?.refresh();
+  }
+  var cardActions = installCardActions({
+    cardSelector: ".bili-video-card, .feed-card",
+    settings: () => ({
+      showCardActions: state.settings.showCardActions !== false,
+      showCardTags: state.settings.showCardTags !== false
+    }),
+    ownerOf: cardOwner,
+    bvidOf: bvidFromCard,
+    onBlockUp: (owner) => {
+      addUp(owner.mid, owner.name);
+      unhideAll();
+      scanner?.rescan();
+    },
+    onAddKeyword: addKeyword,
+    fetchTags: fetchVideoTags
+  });
+  function syncPill() {
+    if (state.settings.showPill === false) {
+      widget?.destroy();
+      widget = null;
+      return;
+    }
+    mountUi();
+  }
   function mountUi() {
     if (widget || !document.documentElement) return;
+    if (state.settings.showPill === false) return;
     widget = mountWidget({
       getSession: () => sessionHits,
       getTotal: () => state.stats.total,
@@ -3414,6 +3582,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           state.settings = { ...state.settings, ...patch };
           saveSettings(patch);
           rebuild();
+          syncPill();
+          cardActions.refresh();
           widget?.refresh();
         },
         onSyncSeed: () => void syncSeed(true),
