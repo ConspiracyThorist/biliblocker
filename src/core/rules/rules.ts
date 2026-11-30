@@ -39,6 +39,8 @@ export interface RuleSet {
   hideManga: boolean;
   /** 其它推广位：专栏 / 课程 / 活动专题 / 番剧影视推广等 */
   hidePromo: boolean;
+  /** 番剧 / 国创 / 影视卡 */
+  hideBangumi: boolean;
   /** 反绕过：忽略空格/标点等分隔符后再匹配 */
   fuzzyMatch: boolean;
 }
@@ -66,6 +68,7 @@ export const DEFAULT_RULES: RuleSet = {
   hideLive: true,
   hideManga: true,
   hidePromo: true,
+  hideBangumi: true,
   fuzzyMatch: true,
 };
 
@@ -83,6 +86,8 @@ export interface CompiledRules {
   hideLive: boolean;
   hideManga: boolean;
   hidePromo: boolean;
+  /** 番剧 / 国创 / 影视卡 */
+  hideBangumi: boolean;
 }
 
 /** 编译一份规则；每张卡判定前只做一次 */
@@ -124,6 +129,7 @@ export function compileRules(set: RuleSet): CompiledRules {
     hideLive: !!set.hideLive,
     hideManga: set.hideManga !== false,
     hidePromo: set.hidePromo !== false,
+    hideBangumi: set.hideBangumi !== false,
   };
 }
 
@@ -152,6 +158,7 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
   if (rules.hideAd && info.isAd) return { reason: '广告卡' };
   if (rules.hideManga && info.isManga) return { reason: '漫画卡' };
   if (rules.hidePromo && info.isPromo) return { reason: '推广卡' };
+  if (rules.hideBangumi && info.isBangumi) return { reason: '番剧卡' };
   if (rules.hideLive && info.isLive) return { reason: '直播卡' };
 
   // 标签：只有联网查到过才判（响应层拿不到标签）
