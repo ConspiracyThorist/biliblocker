@@ -146,8 +146,6 @@ export interface UpOwner {
   name: string;
 }
 
-const UP_STYLE_ID = 'zbb-up-style';
-
 /** 卡片上的 UP 信息：mid 从空间链接里取，名字从作者节点取 */
 export function cardOwner(card: Element): UpOwner | null {
   const link = card.querySelector('a[href*="space.bilibili.com"]');
@@ -161,119 +159,6 @@ export function cardOwner(card: Element): UpOwner | null {
   return { mid, name: name.slice(0, 40) };
 }
 
-function ensureUpStyle(doc: Document): void {
-  if (doc.getElementById(UP_STYLE_ID)) return;
-  const style = doc.createElement('style');
-  style.id = UP_STYLE_ID;
-  style.textContent = `
-[data-zbb-up] {
-  /* 左上角：B 站自己的「稍后观看」等在右上角，这里避开它，也避开其它净化脚本的按钮 */
-  position: absolute; top: 6px; left: 6px; right: auto; z-index: 2147483000;
-  padding: 3px 8px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,.28);
-  background: rgba(20,22,27,.82); color: #fff;
-  font: 11px/1.4 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  opacity: 0; transition: opacity .15s; backdrop-filter: blur(6px);
-  /* 只让自己可点，不挡住卡片的其它交互 */
-  pointer-events: auto; contain: layout style;
-}
-.bili-video-card:hover [data-zbb-up],
-.feed-card:hover [data-zbb-up],
-a:hover > [data-zbb-up],
-[data-zbb-up]:hover { opacity: 1; }
-[data-zbb-up]:hover { border-color: #fb7299; color: #fb7299; }
-`;
-  const root = doc.head ?? doc.documentElement;
-  if (!root) return;
-  root.appendChild(style);
-}
-
-/**
- * 挂「屏蔽此 UP」按钮。
- *
- * 定位不要依赖卡片根节点：B 站（以及 AdGuard 之类的插件）会往卡片里塞各种包裹层，
- * 根节点的定位上下文经常不是我们以为的那个，按钮就会飘到别处。
- * 优先挂到封面元素上——它自带定位、且正好是鼠标悬停区域。
- */
-/**
- * 在 document 捕获阶段先一步拦下按钮上的事件。
- *
- * 按钮自己的监听跑不到「祖先的捕获监听」前面：B 站把卡片点击挂在 document 捕获阶段，
- * 只靠按钮上的 stopPropagation 仍会被它抢走，表现为「点屏蔽此 UP 却打开了视频」。
- */
-const guardedDocs = new WeakSet<Document>();
-
-function guardUpButtonClicks(doc: Document): void {
-  if (guardedDocs.has(doc)) return;
-  guardedDocs.add(doc);
-  const stop = (event: Event): void => {
-    const target = event.target as Element | null;
-    if (!target || typeof target.closest !== 'function') return;
-    if (!target.closest('[data-zbb-up]')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.();
-  };
-  for (const type of ['pointerdown', 'mousedown', 'click'] as const) {
-    doc.addEventListener(type, stop, true);
-  }
-}
-
-export function attachUpButton(card: Element, owner: UpOwner, onBlock: (owner: UpOwner) => void): void {
-  if (card.querySelector('[data-zbb-up]')) return;
-
-  // 卡片还没渲染出内容（比如被广告拦截插件替换成占位符）时不要挂
-  if (!card.textContent || card.textContent.trim().length < 2) return;
-
-  ensureUpStyle(card.ownerDocument ?? document);
-
-  const cover = card.querySelector(
-    '.bili-video-card__cover, [class*="bili-video-card__cover"], .bili-cover, [class*="cover"], .pic',
-  );
-  // 找不到封面就不挂：退回卡片根节点时定位上下文经常不对，
-  // 按钮会飘到页面左上角。宁可这个位置没有按钮，也不要错位。
-  if (!cover) return;
-
-  // 骨架屏 / 还没量出尺寸的封面：这时挂上去按钮会落在零高度盒子里，
-  // 看起来就像飘在标题上。等下一轮扫描量到真实尺寸再挂。
-  if (/skeleton/i.test(String(cover.className))) return;
-  const box = cover as HTMLElement;
-  if (box.clientWidth < 40 || box.clientHeight < 40) return;
-
-  const host = box;
-
-  // 绝不修改宿主的 position：B 站封面里还有时长、播放量等绝对定位的角标，
-  // 一旦我们把 static 改成 relative，这些角标的参照物就变了，整张卡会「错位」。
-  // 所以只在封面本身已经有定位上下文时才挂按钮，否则放弃。
-  try {
-    const pos = getComputedStyle(host).position;
-    if (!pos || pos === 'static') return;
-  } catch {
-    return;
-  }
-
-  const btn = document.createElement('button');
-  btn.setAttribute('data-zbb-up', '1');
-  btn.textContent = '屏蔽此 UP';
-  btn.title = `把 ${owner.name || owner.mid} 加入 UP 库，此后其视频不再出现在首页`;
-
-  // 按下与点击都就地拦下：既避免触发卡片自身的「稍后观看」，
-  // 也避免其它脚本挂的委托监听收到我们按钮的事件
-  guardUpButtonClicks(card.ownerDocument ?? document);
-  const swallow = (event: Event): void => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  btn.addEventListener('pointerdown', swallow);
-  btn.addEventListener('mousedown', swallow);
-  btn.addEventListener('click', (event) => {
-    swallow(event);
-    onBlock(owner);
-  });
-
-  host.appendChild(btn);
-}
-
 export interface Scanner {
   /** 立即扫一遍，用于"热榜列表刚到"时补扫已经渲染的卡片 */
   scan: () => void;
@@ -285,10 +170,6 @@ export interface Scanner {
   stop: () => void;
 }
 
-/**
- * DOM 兜底层：SSR 首屏、拦截层覆盖不到的卡片走这里。
- * 判定仍然交给同一个 matchTitle，保证两层结论一致。
- */
 export function startScanner(opts: ScannerOptions): Scanner {
   let seen = new WeakSet<Element>();
   let timer = 0;
