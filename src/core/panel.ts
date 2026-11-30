@@ -11,7 +11,7 @@ import type { HitRecord, Settings } from './types';
 import type { RuleSet } from './rules/rules';
 import type { CommentRules } from './comments';
 import { buildExport, parseImport } from './rules/import';
-import { kindHint, parseQuickInput, type QuickKind } from './rules/quickadd';
+import { AUTO_HINT, kindLabel, parseQuickInput, type QuickKind } from './rules/quickadd';
 
 export interface PanelState {
   settings: Settings;
@@ -128,7 +128,9 @@ const CSS = `
 .zbb-btn.pink{background:var(--pink);border-color:var(--pink);color:#2a0d15;font-weight:600}
 .zbb-btn.ghost{background:transparent}
 .zbb-btn.sm{padding:3px 9px;font-size:11.5px}
-.zbb-hint{font-size:11px;color:var(--text3);margin:6px 2px 0}
+.zbb-hint{font-size:11px;color:var(--text3);margin:6px 2px 0;display:flex;align-items:center;gap:5px}
+.zbb-q{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;border:1px solid var(--line);color:var(--text3);font:600 10px/1 system-ui;font-style:normal;cursor:help;flex:0 0 auto}
+.zbb-q:hover{border-color:var(--pink-line);color:#fb7299}
 .zbb-group{border:1px solid var(--line-soft);border-radius:11px;background:var(--surface);margin-top:8px;overflow:hidden}
 .zbb-ghead{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;user-select:none}
 .zbb-ghead .gname{font-size:12.5px;font-weight:600}
@@ -143,7 +145,7 @@ const CSS = `
 .zbb-row{display:flex;align-items:center;gap:10px;padding:9px 1px;border-bottom:1px solid var(--line-soft)}
 .zbb-row:last-child{border-bottom:0}
 .zbb-row .label{font-size:12.5px}
-.zbb-row .desc{font-size:11px;color:var(--text3);margin-top:1px}
+.zbb-row .label{display:flex;align-items:center;gap:4px}\n.zbb-row .desc{font-size:11px;color:var(--text3);margin-top:1px}
 .zbb-tgl{width:34px;height:19px;border-radius:999px;background:#3a3e46;position:relative;flex:none;cursor:pointer;border:0;padding:0}
 .zbb-tgl::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#e9eaee;transition:transform .15s}
 .zbb-tgl.on{background:var(--pink)}
@@ -238,7 +240,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.1</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -260,9 +262,9 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       return;
     }
     const { hits, skipped } = parseQuickInput(input.value, quickKind);
-    const lines = hits.slice(0, 5).map((h) => `「${h.value}」→ ${h.note}`);
-    if (hits.length > 5) lines.push(`…共 ${hits.length} 条`);
-    if (skipped.length) lines.push(`跳过 ${skipped.length} 条`);
+    const lines = hits.slice(0, 5).map((h) => `${h.value} → ${kindLabel(h.target)}`);
+    if (hits.length > 5) lines.push(`共 ${hits.length} 条`);
+    if (skipped.length) lines.push(`${skipped.length} 条没认出来`);
     box.textContent = lines.join('\n');
   };
 
@@ -333,7 +335,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
           <span><i class="zbb-sw" style="background:var(--blue)"></i>规则命中 <b>${counts.rule}</b></span>
           <span><i class="zbb-sw" style="background:#e5a54b"></i>其它 <b>${counts.other}</b></span>
         </div>
-        <div class="zbb-hint">来源分布取最近 ${st.records.length} 条记录</div>
+        <div class="zbb-hint">${q(`按最近 ${st.records.length} 条命中统计`)}</div>
       </div>
       <div class="zbb-sect"><h4>最近拦截</h4><span class="more" data-act="tab-log">全部 →</span></div>
       <div class="zbb-card" style="padding:2px 13px">${recent.length ? recent.map(hitRow).join('') : '<div class="zbb-empty">还没有拦截记录</div>'}</div>
@@ -420,6 +422,8 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       <input class="zbb-num" data-num="${key}" value="${value}" style="width:56px;text-align:right;background:#141518;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:3px 7px;font:inherit;font-size:12px">${unit}
     </div>`;
 
+  const q = (tip: string): string => `<i class="zbb-q" title="${esc(tip)}">!</i>`;
+
   const quickKindRow = (): string => {
     const kinds: Array<[QuickKind, string]> = [
       ['auto', '自动'],
@@ -432,10 +436,10 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ['allow', '白名单'],
     ];
     return `<div class="zbb-quick-kinds">${kinds
-      .map(
-        ([k, label]) =>
-          `<button class="zbb-kchip${quickKind === k ? ' on' : ''}" data-act="quick-kind" data-kind="${k}">${label}</button>`,
-      )
+      .map(([k, label]) => {
+        const chip = `<button class="zbb-kchip${quickKind === k ? ' on' : ''}" data-act="quick-kind" data-kind="${k}">${label}</button>`;
+        return k === 'auto' && quickKind === 'auto' ? chip + q(AUTO_HINT) : chip;
+      })
       .join('')}</div>`;
   };
 
@@ -449,7 +453,6 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
           <button class="zbb-btn pink" data-act="quick-add">添加</button>
         </div>
         <div class="zbb-quick-preview" id="zbb-quick-preview"></div>
-        <div class="zbb-hint">${esc(kindHint(quickKind))}</div>
       </div>
       ${group('keywords', '标题关键词', chips(r.keywords, 'keywords'), r.keywords.length)}
       ${group('upNames', 'UP 主名', chips(r.upNames, 'upNames'), r.upNames.length)}
@@ -510,14 +513,14 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
             )
             .join('')}
         </div>
-        <div class="zbb-hint">只影响「知乎题库」这一路；关键词与 UP 规则不受影响。</div>
+        <div class="zbb-hint">${q('只影响知乎题库这一路，关键词与 UP 规则不受影响')}</div>
       </div>
       <div class="zbb-sect"><h4>通用</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
         <div class="zbb-row"><div><div class="label">启用拦截</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.enabled ? 'on' : ''}" data-act="toggle" data-key="enabled"></button></div>
         <div class="zbb-row"><div><div class="label">UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? 'on' : ''}" data-act="toggle" data-key="upBlockEnabled"></button></div>
-        <div class="zbb-row"><div><div class="label">匿名贡献 UP 编号</div><div class="desc">只上传 mid 与昵称</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? 'on' : ''}" data-act="toggle" data-key="contributeUps"></button></div>
-        <div class="zbb-row"><div><div class="label">评论区大图预加载</div><div class="desc">滚进视口就缓存原图，点开秒开；会多花一点流量</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? 'on' : ''}" data-act="toggle" data-key="preloadCommentImages"></button></div>
+        <div class="zbb-row"><div class="label">匿名贡献 UP 编号 ${q('只上传 UP 编号与昵称，不含任何账号信息')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? 'on' : ''}" data-act="toggle" data-key="contributeUps"></button></div>
+        <div class="zbb-row"><div class="label">评论区大图预加载 ${q('滚到图片附近就缓存原图，点开秒开；会多花一点流量')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? 'on' : ''}" data-act="toggle" data-key="preloadCommentImages"></button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -540,7 +543,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
           <span class="zbb-spacer"></span>
           <button class="zbb-btn sm ghost" data-act="export">导出配置</button>
         </div>
-        <div class="zbb-hint" id="zbb-import-msg">支持 biliHoyoFairy 导出的 JSON，导入只覆盖规则，不动题库与统计</div>
+        <div class="zbb-hint" id="zbb-import-msg">${q('支持 biliHoyoFairy 导出的 JSON；只覆盖规则，不动题库与统计')}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
       </div>`;
   };
@@ -659,12 +662,9 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
     if (act === 'quick-kind') {
       const kind = (el.dataset.kind as QuickKind) ?? 'auto';
       quickKind = kind;
-      // 只更新选中态与提示，不动输入框内容
-      root.querySelectorAll('.zbb-kchip').forEach((chip) => {
-        chip.classList.toggle('on', (chip as HTMLElement).dataset.kind === kind);
-      });
-      const hint = root.querySelector('.zbb-quick-box .zbb-hint');
-      if (hint) hint.textContent = kindHint(kind);
+      // 只换选中态与「!」的归属，不动输入框内容
+      const row = root.querySelector('.zbb-quick-kinds');
+      if (row) row.outerHTML = quickKindRow();
       updatePreview();
       return;
     }
