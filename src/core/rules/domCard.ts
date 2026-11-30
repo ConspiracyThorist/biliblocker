@@ -105,6 +105,7 @@ export function extractCardInfo(
     likes: null,
     isLive: false,
     isAd: false,
+    tags: [],
     isManga: false,
     isPromo: false,
   };
