@@ -240,7 +240,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.3</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.5.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -434,6 +434,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ['regex', '正则'],
       ['partition', '分区'],
       ['allow', '白名单'],
+      ['tags', '标签'],
     ];
     return `<div class="zbb-quick-kinds">${kinds
       .map(([k, label]) => {
@@ -460,6 +461,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${group('bvids', 'BV 号', chips(r.bvids, 'bvids'), r.bvids.length)}
       ${group('partitions', '分区', chips(r.partitions, 'partitions'), r.partitions.length)}
       ${group('allowKeywords', '白名单', chips(r.allowKeywords, 'allowKeywords'), r.allowKeywords.length)}
+      ${group('tags', '标签（联网查得）', chips(r.tags, 'tags'), r.tags.length)}
       ${group(
         'thresholds',
         '数值阈值',
@@ -686,6 +688,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         bv: [...r.bvids],
         partition: [...r.partitions],
         allow: [...r.allowKeywords],
+        tags: [...r.tags],
       };
       const seen = new Set(Object.values(buckets).flat());
       let added = 0;
@@ -711,6 +714,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         bvids: buckets.bv,
         partitions: buckets.partition,
         allowKeywords: buckets.allow,
+        tags: buckets.tags,
       });
       if (input) input.value = '';
       return;
