@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.4.3
+// @version      1.5.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -581,7 +581,7 @@
             chip.addEventListener("click", (event) => {
               event.preventDefault();
               event.stopPropagation();
-              opts.onAddKeyword(word);
+              opts.onAddTag(word);
               chip.remove();
             });
             tags.append(chip);
@@ -706,6 +706,86 @@
     return task;
   }
 
+  // src/core/tagPrefetch.ts
+  function prefetchTags(opts) {
+    const doc = opts.doc ?? document;
+    const win2 = doc.defaultView;
+    const limit = opts.limit ?? 40;
+    const concurrency = opts.concurrency ?? 3;
+    const gapMs = opts.gapMs ?? 120;
+    const seen = /* @__PURE__ */ new Set();
+    const queue = [];
+    let active = 0;
+    let started = false;
+    let stopped = false;
+    const pump = () => {
+      if (stopped) return;
+      while (active < concurrency && queue.length) {
+        const bvid = queue.shift();
+        active += 1;
+        opts.fetchTags(bvid).then((tags) => {
+          if (!stopped) opts.onTags(bvid, tags);
+        }).catch(() => void 0).finally(() => {
+          setTimeout(() => {
+            active -= 1;
+            pump();
+          }, gapMs);
+        });
+      }
+    };
+    const enqueue = (bvid) => {
+      if (stopped || !bvid || seen.has(bvid) || seen.size >= limit) return;
+      seen.add(bvid);
+      queue.push(bvid);
+      pump();
+    };
+    let observer = null;
+    const start = () => {
+      if (started || stopped || !doc.documentElement) return;
+      started = true;
+      const scan = () => {
+        const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
+        if (!win2 || typeof win2.IntersectionObserver !== "function") {
+          for (const card of cards) enqueue(opts.bvidOf(card));
+          return;
+        }
+        observer = new win2.IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              observer?.unobserve(entry.target);
+              enqueue(opts.bvidOf(entry.target));
+            }
+          },
+          { rootMargin: "200px" }
+        );
+        for (const card of cards) observer.observe(card);
+      };
+      scan();
+      const timer = setInterval(() => {
+        if (stopped) return;
+        const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
+        if (observer) for (const card of cards) observer.observe(card);
+        else for (const card of cards) enqueue(opts.bvidOf(card));
+      }, 2e3);
+      setTimeout(() => clearInterval(timer), 3e4);
+    };
+    if (doc.readyState === "complete") {
+      win2.requestIdleCallback?.(start) ?? setTimeout(start, 1500);
+    } else {
+      win2?.addEventListener?.("load", () => {
+        win2.requestIdleCallback?.(start) ?? setTimeout(start, 1500);
+      });
+    }
+    return {
+      start,
+      stop: () => {
+        stopped = true;
+        observer?.disconnect();
+      }
+    };
+  }
+
   // src/core/rules/card.ts
   var NORMAL_GOTO = /* @__PURE__ */ new Set(["av", "bv", "live", "cm", "ad"]);
   function parseDuration(s) {
@@ -747,6 +827,7 @@
       likes: stat.like != null ? stat.like : null,
       isLive: goto === "live" || !!node.live_info,
       isAd: goto === "ad" || !!node.ad_info || !!node.is_ad,
+      tags: Array.isArray(node.tags) ? node.tags.map((t) => String(t?.tag_name ?? t ?? "")).filter(Boolean) : [],
       isManga: goto === "cm" || !!node.cm_info || !!node.comic_info,
       isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase())
     };
@@ -829,6 +910,7 @@
       likes: null,
       isLive: false,
       isAd: false,
+      tags: [],
       isManga: false,
       isPromo: false
     };
@@ -1028,6 +1110,7 @@
     upNames: [],
     uids: [],
     bvids: [],
+    tags: [],
     partitions: [],
     allowUids: [],
     block: {
@@ -1075,6 +1158,7 @@
       upNames,
       uids,
       bvids,
+      tags: compileLines(set.tags),
       allowUids,
       block: { ...DEFAULT_RULES.block, ...set.block },
       hideAd: set.hideAd !== false,
@@ -1097,6 +1181,12 @@
     if (rules.hideManga && info.isManga) return { reason: "漫画卡" };
     if (rules.hidePromo && info.isPromo) return { reason: "推广卡" };
     if (rules.hideLive && info.isLive) return { reason: "直播卡" };
+    if (info.tags?.length) {
+      for (const tag of info.tags) {
+        const hit = whichHit(tag, rules.tags);
+        if (hit) return { reason: `标签:${hit}` };
+      }
+    }
     if (info.views != null) {
       if (b.minViews > 0 && info.views < b.minViews * 1e4) return { reason: `播放<${b.minViews}万` };
       if (b.maxViews > 0 && info.views > b.maxViews * 1e4) return { reason: `播放>${b.maxViews}万` };
@@ -1978,7 +2068,8 @@
     bv: "BV 号",
     regex: "正则",
     partition: "分区",
-    allow: "白名单"
+    allow: "白名单",
+    tags: "标签"
   };
   function kindLabel(kind) {
     return KIND_LABEL[kind];
@@ -2212,7 +2303,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.3</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.5.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2373,7 +2464,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         ["bv", "BV 号"],
         ["regex", "正则"],
         ["partition", "分区"],
-        ["allow", "白名单"]
+        ["allow", "白名单"],
+        ["tags", "标签"]
       ];
       return `<div class="zbb-quick-kinds">${kinds.map(([k, label]) => {
         const chip = `<button class="zbb-kchip${quickKind === k ? " on" : ""}" data-act="quick-kind" data-kind="${k}">${label}</button>`;
@@ -2397,6 +2489,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${group("bvids", "BV 号", chips(r.bvids, "bvids"), r.bvids.length)}
       ${group("partitions", "分区", chips(r.partitions, "partitions"), r.partitions.length)}
       ${group("allowKeywords", "白名单", chips(r.allowKeywords, "allowKeywords"), r.allowKeywords.length)}
+      ${group("tags", "标签（联网查得）", chips(r.tags, "tags"), r.tags.length)}
       ${group(
         "thresholds",
         "数值阈值",
@@ -2613,7 +2706,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           uid: [...r.uids],
           bv: [...r.bvids],
           partition: [...r.partitions],
-          allow: [...r.allowKeywords]
+          allow: [...r.allowKeywords],
+          tags: [...r.tags]
         };
         const seen = new Set(Object.values(buckets).flat());
         let added = 0;
@@ -2638,7 +2732,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           uids: buckets.uid,
           bvids: buckets.bv,
           partitions: buckets.partition,
-          allowKeywords: buckets.allow
+          allowKeywords: buckets.allow,
+          tags: buckets.tags
         });
         if (input) input.value = "";
         return;
@@ -3520,6 +3615,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     onCard: (card) => {
       if (state.settings.enabled && state.rules) {
         const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.hideManga });
+        info.tags = tagsOf(bvidFromCard(card));
         const hit = matchCard(info, state.rules);
         if (hit) {
           addRecord({
@@ -3555,12 +3651,16 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       });
     }
   });
-  function addKeyword(word) {
+  var tagCache = /* @__PURE__ */ new Map();
+  function tagsOf(bvid) {
+    return bvid ? tagCache.get(bvid) ?? [] : [];
+  }
+  function addTag(word) {
     const w = word.trim();
     if (!w) return;
     const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-    if (rules.keywords.includes(w)) return;
-    const next = { ...rules, keywords: [...rules.keywords, w] };
+    if (rules.tags.includes(w)) return;
+    const next = { ...rules, tags: [...rules.tags, w] };
     state.settings = { ...state.settings, rules: next };
     saveSettings({ rules: next });
     rebuild();
@@ -3568,6 +3668,34 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     scanner?.rescan();
     widget?.refresh();
   }
+  function acceptTags(bvid, tags) {
+    tagCache.set(bvid, tags);
+    if (!tags.length || !state.rules) return;
+    const cards = Array.from(document.querySelectorAll(`a[href*="${bvid}"]`)).map((a) => a.closest(".bili-video-card, .feed-card")).filter((el) => !!el);
+    for (const card of cards) {
+      if (card.getAttribute("data-zbb") === "1") continue;
+      const info = extractCardInfo(card, { detectAd: false });
+      info.tags = tags;
+      const hit = matchCard(info, state.rules);
+      if (!hit) continue;
+      addRecord({
+        biliTitle: info.title || extractTitle(card),
+        zhihuTitle: "",
+        score: 1,
+        reason: "rule",
+        detail: hit.reason,
+        layer: "dom",
+        at: Date.now()
+      });
+      hideCard(card);
+    }
+  }
+  prefetchTags({
+    cardSelector: ".bili-video-card, .feed-card",
+    bvidOf: bvidFromCard,
+    fetchTags: fetchVideoTags,
+    onTags: acceptTags
+  });
   var cardActions = installCardActions({
     cardSelector: ".bili-video-card, .feed-card",
     settings: () => ({
@@ -3581,8 +3709,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       unhideAll();
       scanner?.rescan();
     },
-    onAddKeyword: addKeyword,
-    fetchTags: fetchVideoTags
+    onAddTag: addTag,
+    fetchTags: (bvid) => fetchVideoTags(bvid).then((t) => {
+      tagCache.set(bvid, t);
+      return t;
+    })
   });
   function syncPill() {
     if (state.settings.showPill === false) {
