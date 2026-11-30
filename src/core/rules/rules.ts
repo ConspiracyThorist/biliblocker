@@ -28,6 +28,8 @@ export interface RuleSet {
   upNames: string[];
   uids: string[];
   bvids: string[];
+  /** 视频自带标签（联网查得，命中即屏蔽） */
+  tags: string[];
   partitions: string[];
   allowUids: string[];
   block: Thresholds;
@@ -47,6 +49,7 @@ export const DEFAULT_RULES: RuleSet = {
   upNames: [],
   uids: [],
   bvids: [],
+  tags: [],
   partitions: [],
   allowUids: [],
   block: {
@@ -73,6 +76,7 @@ export interface CompiledRules {
   upNames: Map<string, string>;
   uids: Set<string>;
   bvids: Set<string>;
+  tags: Matcher;
   allowUids: Set<string>;
   block: Thresholds;
   hideAd: boolean;
@@ -113,6 +117,7 @@ export function compileRules(set: RuleSet): CompiledRules {
     upNames,
     uids,
     bvids,
+    tags: compileLines(set.tags),
     allowUids,
     block: { ...DEFAULT_RULES.block, ...set.block },
     hideAd: set.hideAd !== false,
@@ -148,6 +153,14 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
   if (rules.hideManga && info.isManga) return { reason: '漫画卡' };
   if (rules.hidePromo && info.isPromo) return { reason: '推广卡' };
   if (rules.hideLive && info.isLive) return { reason: '直播卡' };
+
+  // 标签：只有联网查到过才判（响应层拿不到标签）
+  if (info.tags?.length) {
+    for (const tag of info.tags) {
+      const hit = whichHit(tag, rules.tags);
+      if (hit) return { reason: `标签:${hit}` };
+    }
+  }
 
   if (info.views != null) {
     if (b.minViews > 0 && info.views < b.minViews * 1e4) return { reason: `播放<${b.minViews}万` };
