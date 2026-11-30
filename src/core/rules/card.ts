@@ -18,6 +18,8 @@ export interface CardInfo {
   likes: number | null;
   isLive: boolean;
   isAd: boolean;
+  /** B 站漫画推荐（goto=cm / cm_info）：单独一类，便于单独开关 */
+  isManga: boolean;
 }
 
 /** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */
@@ -69,6 +71,7 @@ export function normFeedItem(it: unknown): CardInfo | null {
     views: stat.view != null ? stat.view : stat.play != null ? stat.play : node.play != null ? node.play : null,
     likes: stat.like != null ? stat.like : null,
     isLive: goto === 'live' || !!node.live_info,
-    isAd: goto === 'ad' || goto === 'cm' || !!node.ad_info || !!node.is_ad,
+    isAd: goto === 'ad' || !!node.ad_info || !!node.is_ad,
+    isManga: goto === 'cm' || !!node.cm_info || !!node.comic_info,
   };
 }
