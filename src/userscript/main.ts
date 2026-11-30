@@ -1,6 +1,7 @@
 import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
 import { bvidFromCard, installCardActions } from '../core/cardActions';
 import { fetchVideoTags } from '../core/tags';
+import { prefetchTags } from '../core/tagPrefetch';
 import { extractCardInfo } from '../core/rules/domCard';
 import { matchCard } from '../core/rules/rules';
 import { preparePool, type HotEntry } from '../core/engine';
@@ -370,6 +371,7 @@ const scanner = startScanner({
     // 规则层（关键词/UP/UID/BV/分区/数值/卡片类型）：与扩展版一致，先判规则再判标题
     if (state.settings.enabled && state.rules) {
       const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.hideManga });
+      info.tags = tagsOf(bvidFromCard(card));
       const hit = matchCard(info, state.rules);
       if (hit) {
         addRecord({
@@ -407,13 +409,20 @@ const scanner = startScanner({
 });
 
 // ---- 卡片悬停操作（与扩展同一套 core/cardActions）----
-/** 点标签加屏蔽词：写进规则并当场重判 */
-function addKeyword(word: string): void {
+/** 标签缓存：联网查到的标签按 bvid 记着，命中规则就能隐藏卡片 */
+const tagCache = new Map<string, string[]>();
+
+function tagsOf(bvid: string): string[] {
+  return bvid ? (tagCache.get(bvid) ?? []) : [];
+}
+
+/** 点标签 → 加进「标签」规则，并把已知标签的卡片当场重判 */
+function addTag(word: string): void {
   const w = word.trim();
   if (!w) return;
   const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-  if (rules.keywords.includes(w)) return;
-  const next = { ...rules, keywords: [...rules.keywords, w] };
+  if (rules.tags.includes(w)) return;
+  const next = { ...rules, tags: [...rules.tags, w] };
   state.settings = { ...state.settings, rules: next };
   saveSettings({ rules: next });
   rebuild();
@@ -421,6 +430,39 @@ function addKeyword(word: string): void {
   scanner?.rescan();
   widget?.refresh();
 }
+
+/** 收下标签：缓存 + 对同一 bvid 的卡片补判 */
+function acceptTags(bvid: string, tags: string[]): void {
+  tagCache.set(bvid, tags);
+  if (!tags.length || !state.rules) return;
+  const cards = Array.from(document.querySelectorAll(`a[href*="${bvid}"]`))
+    .map((a) => a.closest('.bili-video-card, .feed-card'))
+    .filter((el): el is Element => !!el);
+  for (const card of cards) {
+    if (card.getAttribute('data-zbb') === '1') continue;
+    const info = extractCardInfo(card, { detectAd: false });
+    info.tags = tags;
+    const hit = matchCard(info, state.rules);
+    if (!hit) continue;
+    addRecord({
+      biliTitle: info.title || extractTitle(card),
+      zhihuTitle: '',
+      score: 1,
+      reason: 'rule',
+      detail: hit.reason,
+      layer: 'dom',
+      at: Date.now(),
+    });
+    hideCard(card);
+  }
+}
+
+prefetchTags({
+  cardSelector: '.bili-video-card, .feed-card',
+  bvidOf: bvidFromCard,
+  fetchTags: fetchVideoTags,
+  onTags: acceptTags,
+});
 
 const cardActions = installCardActions({
   cardSelector: '.bili-video-card, .feed-card',
@@ -435,8 +477,8 @@ const cardActions = installCardActions({
     unhideAll();
     scanner?.rescan();
   },
-  onAddKeyword: addKeyword,
-  fetchTags: fetchVideoTags,
+  onAddTag: addTag,
+  fetchTags: (bvid) => fetchVideoTags(bvid).then((t) => { tagCache.set(bvid, t); return t; }),
 });
 
 // ---- 浮窗（与扩展同一套 core/widget）----
