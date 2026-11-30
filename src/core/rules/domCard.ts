@@ -44,6 +44,26 @@ export const CARD_MID_ATTRS = ['data-mid', 'data-up-mid', 'data-user-id'];
 
 export const LIVE_CARD_SELECTOR = '.bili-live-card, [class*="live-card"]';
 
+export const MANGA_BADGES = new Set(['漫画', '哔哩哔哩漫画']);
+/** 明确的推广类角标；命中就按推广位处理 */
+export const PROMO_BADGES = new Set([
+  '专栏',
+  '课程',
+  '课堂',
+  '活动',
+  '专题',
+  '赛事',
+  '游戏',
+  '会员购',
+  '放映厅',
+  '番剧',
+  '影视',
+  '纪录片',
+  '综艺',
+  '直播',
+  '预约',
+]);
+
 export const AD_CARD_SELECTOR = [
   '.bili-video-card__info--ad',
   'a[href*="cm.bilibili.com"]',
@@ -86,6 +106,7 @@ export function extractCardInfo(
     isLive: false,
     isAd: false,
     isManga: false,
+    isPromo: false,
   };
 
   info.title = pickText(card, CARD_TITLE_SELECTORS);
@@ -163,6 +184,16 @@ export function extractCardInfo(
         const tx = (el.textContent || '').trim();
         return tx === '广告' || tx === '赞助' || tx === '推广';
       });
+    }
+
+    // 其它推广位：没有视频/直播链接，且角标是这些推广类名词之一。
+    // 只认明确角标，避免把「普通视频但缺 href」误判成推广。
+    if (!info.isAd && !info.isManga) {
+      const promoBadge = Array.from(card.querySelectorAll('span,div,em,i'))
+        .map((el) => (el.textContent || '').trim())
+        .some((tx) => PROMO_BADGES.has(tx));
+      const noVideoLink = !card.querySelector('a[href*="/video/"], a[href*="live.bilibili.com"]');
+      info.isPromo = promoBadge || (noVideoLink && !!card.querySelector('a[href*="/read/"], a[href*="/cheese/"], a[href*="/festival/"], a[href*="/blackboard/"]'));
     }
   }
 
