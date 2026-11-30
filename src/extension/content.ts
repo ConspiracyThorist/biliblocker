@@ -217,8 +217,8 @@ scanner = startScanner({
     // 规则层（关键词/UP/UID/BV/分区/数值/卡片类型）：按 DOM 抽到的信息判，
     // 与 MAIN world 的网络层用同一套 matchCard，两层结论一致。
     if (settings.enabled && rules) {
-      // 广告角标要遍历全卡节点，只有开了「屏蔽广告卡」才付这份成本
-      const info = extractCardInfo(card, { detectAd: rules.hideAd });
+      // 角标识别要遍历全卡节点，只有开了「广告卡 / 漫画卡」才付这份成本
+      const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.hideManga });
       const hit = matchCard(info, rules);
       if (hit) {
         pushRecord({
