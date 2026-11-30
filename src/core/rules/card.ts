@@ -18,6 +18,8 @@ export interface CardInfo {
   likes: number | null;
   isLive: boolean;
   isAd: boolean;
+  /** 视频自带标签；只有联网查过才知道，未查到时为空数组 */
+  tags: string[];
   /** B 站漫画推荐（goto=cm / cm_info）：单独一类，便于单独开关 */
   isManga: boolean;
   /**
@@ -79,6 +81,7 @@ export function normFeedItem(it: unknown): CardInfo | null {
     likes: stat.like != null ? stat.like : null,
     isLive: goto === 'live' || !!node.live_info,
     isAd: goto === 'ad' || !!node.ad_info || !!node.is_ad,
+    tags: Array.isArray(node.tags) ? node.tags.map((t: any) => String(t?.tag_name ?? t ?? '')).filter(Boolean) : [],
     isManga: goto === 'cm' || !!node.cm_info || !!node.comic_info,
     isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()),
   };
