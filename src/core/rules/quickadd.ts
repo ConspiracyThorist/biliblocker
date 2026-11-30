@@ -1,11 +1,10 @@
 /**
- * 规则页「快速添加」的解析逻辑。
+ * 规则页「快速添加」的解析。
  *
- * 之前只有一个输入框 + 正则猜测：`2024` 会被当成 UID、想加 UP 名得知道 `up:` 前缀、
- * 点错了也没法改。这里把「识别」和「添加」拆开：
- *  - 显式指定类型（标题 / UP / UID / BV / 正则 / 分区 / 白名单）时，一律按指定类型走
- *  - 自动模式只做保守猜测，并把猜到的结果明说，用户能一键改成别的类型
- *  - 支持一次粘贴多行
+ * 老版本只靠正则猜类型：`2024` 被当成 UID、想加 UP 名得知道 `up:` 前缀，加错了还改不了。
+ * 现在拆成「先选类型，再输入」：选了具体类型就不猜；自动模式只做保守判断。
+ *
+ * 判定规则的解释不写在界面上——那属于说明文字，统一收进「!」图标的 tooltip（见 AUTO_HINT）。
  *
  * 注意：`title:` / `up:` / `part:` 这些**作用域前缀**会被原样保留进关键词列表，
  * 由 `compileScopedKeywords` 解释（字段包含匹配），不要拆成前缀 + 值。
@@ -20,8 +19,6 @@ export interface QuickHit {
   target: QuickTarget;
   /** 存进规则列表的值 */
   value: string;
-  /** 给用户看的一句说明 */
-  note: string;
 }
 
 export interface QuickParseResult {
@@ -43,11 +40,9 @@ export function kindLabel(kind: QuickTarget | 'regex'): string {
   return KIND_LABEL[kind];
 }
 
-/** 列出当前选中的类型会给一句提示，供面板显示 */
-export function kindHint(kind: QuickKind): string {
-  if (kind === 'auto') return '自动识别：/…/ 正则、BV 号、长数字 UID，其余按标题关键词；写 up: / title: / part: 可按字段包含匹配';
-  return `当前指定为「${KIND_LABEL[kind === 'keyword' ? 'keyword' : kind]}」，不再自动猜测`;
-}
+/** 自动模式的判定规则；只出现在「!」的 tooltip 里 */
+export const AUTO_HINT =
+  '自动判断：/…/ 当正则；BV 号当单视频；5 位以上纯数字当 UID；其余当标题关键词。写 up: / title: / part: 可限定匹配字段。';
 
 /** `/pattern/flags`，允许 pattern 内出现转义斜杠 */
 export function isRegexLiteral(text: string): boolean {
@@ -80,50 +75,36 @@ function looksLikeBv(text: string): boolean {
 
 const SCOPED = /^(title|up|part(?:ition)?)\s*[:：]\s*(\S[\s\S]*)$/i;
 
-/**
- * 单行解析。`kind` 为 'auto' 时做保守猜测。
- */
+/** 单行解析。`kind` 为 'auto' 时才做判断。 */
 export function parseQuickLine(raw: string, kind: QuickKind = 'auto'): QuickHit | null {
   const text = raw.trim();
   if (!text) return null;
 
   // 1) 作用域前缀：原样保留进关键词，由编译期解释
-  const scoped = text.match(SCOPED);
-  if (scoped) {
-    const field = scoped[1].toLowerCase();
-    const label = field.startsWith('part') ? '分区' : field === 'up' ? 'UP 名' : '标题';
-    return { target: 'keyword', value: text, note: `按 ${label} 字段包含匹配` };
-  }
+  if (SCOPED.test(text)) return { target: 'keyword', value: text };
 
   // 2) 其它显式前缀：uid: / bv: / allow: / re:
   const prefixed = text.match(/^(uid|bv|allow|re(?:gex)?)\s*[:：]\s*(.+)$/i);
   if (prefixed) {
     const token = prefixed[1].toLowerCase();
     const value = prefixed[2].trim();
-    if (token === 'uid') return { target: 'uid', value, note: '按 UID 添加' };
-    if (token === 'bv') return { target: 'bv', value, note: '按 BV 号添加' };
-    if (token === 'allow') return { target: 'allow', value, note: '按白名单添加' };
-    return { target: 'keyword', value: asRegexLiteral(value), note: '按正则添加' };
+    if (token === 'uid') return { target: 'uid', value };
+    if (token === 'bv') return { target: 'bv', value };
+    if (token === 'allow') return { target: 'allow', value };
+    return { target: 'keyword', value: asRegexLiteral(value) };
   }
 
-  // 3) 用户显式指定了类型
+  // 3) 用户显式选了类型
   if (kind !== 'auto') {
-    if (kind === 'regex') {
-      return { target: 'keyword', value: isRegexLiteral(text) ? text : asRegexLiteral(text), note: '按正则添加' };
-    }
-    return { target: kind, value: text, note: `按${KIND_LABEL[kind]}添加` };
+    if (kind === 'regex') return { target: 'keyword', value: isRegexLiteral(text) ? text : asRegexLiteral(text) };
+    return { target: kind, value: text };
   }
 
-  // 4) 自动：保守判断
-  if (isRegexLiteral(text)) return { target: 'keyword', value: text, note: '识别为正则（关键词列表，按 /…/ 解释）' };
-  if (looksLikeBv(text)) return { target: 'bv', value: text, note: '识别为 BV 号' };
-
-  if (/^\d+$/.test(text)) {
-    if (text.length >= 5) return { target: 'uid', value: text, note: '识别为 UID' };
-    return { target: 'keyword', value: text, note: '短数字按标题关键词添加（要当 UID 请点上方 UID）' };
-  }
-
-  return { target: 'keyword', value: text, note: '按标题关键词添加' };
+  // 4) 自动判断
+  if (isRegexLiteral(text)) return { target: 'keyword', value: text };
+  if (looksLikeBv(text)) return { target: 'bv', value: text };
+  if (/^\d+$/.test(text) && text.length >= 5) return { target: 'uid', value: text };
+  return { target: 'keyword', value: text };
 }
 
 /** 多行粘贴：逐行解析，空行忽略 */
