@@ -231,7 +231,7 @@ scanner = startScanner({
     // 与 MAIN world 的网络层用同一套 matchCard，两层结论一致。
     if (settings.enabled && rules) {
       // 角标识别要遍历全卡节点，只有开了「广告卡 / 漫画卡」才付这份成本
-      const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.hideManga });
+      const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.badgeKinds.size > 0 });
       // 标签只有联网查到过才有；没查到就不参与判定（响应层永远拿不到标签）
       info.tags = tagsOf(bvidFromCard(card));
       const hit = matchCard(info, rules);
