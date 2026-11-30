@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-11-30
+
+### Fixed
+
+- 首页「直播推荐 / 番剧推荐」单卡不拦：它们不是 `.bili-video-card`，而是 `.floor-card.single-card` /
+  `.floor-single-card` / `.bili-live-card`，扫描器此前根本没看这些容器；已加入卡片选择器
+- 这类单卡的空占位（`floor-skeleton`）会一直留一块灰框：空的直接隐掉，之后被填充内容会自动放出来
+
 ## [0.6.1] - 2026-11-30
 
 ### Fixed

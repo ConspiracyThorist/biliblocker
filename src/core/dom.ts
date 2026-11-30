@@ -7,6 +7,10 @@ export const CARD_SELECTORS = [
   '.feed-card',
   '.bili-video-card.is-rcmd',
   '.recommended-container .bili-video-card',
+  // 首页「直播推荐」「番剧推荐」这类单卡：不是 .bili-video-card，单独占一格
+  '.bili-live-card',
+  '.floor-card.single-card',
+  '.floor-single-card',
 ];
 
 const TITLE_SELECTORS = ['.bili-video-card__info--tit', 'h3[class*="tit"]', 'a[title]'];
@@ -198,6 +202,29 @@ export function startScanner(opts: ScannerOptions): Scanner {
     opts.onHit(title, result);
   };
 
+  /**
+   * 首页「直播/番剧推荐」这类单卡会在原位先放一个 loor-skeleton 占位，
+   * 数据被我们拦掉或一直不回来时就是一块空白灰框。超过 12 秒还空着就直接隐掉。
+   */
+  /**
+   * 首页「直播/番剧推荐」这类单卡会先放一个 `.floor-skeleton` 占位。
+   * 数据没回来时它就是一块空白灰框，看着像「卡片没被处理」。
+   * 空的就隐掉；万一之后被填充了内容，再放出来。
+   */
+  const syncSkeletons = (): void => {
+    for (const el of Array.from(document.querySelectorAll('.floor-skeleton'))) {
+      const empty = !(el.textContent || '').trim() && !el.querySelector('a[href]');
+      const target = layoutItemOf(el);
+      if (empty) {
+        if (target.getAttribute('data-zbb') !== '1') hideCard(el);
+        continue;
+      }
+      if (target.getAttribute('data-zbb') === '1') {
+        (target as HTMLElement).style.removeProperty('display');
+        target.removeAttribute('data-zbb');
+      }
+    }
+  };
   let settings = opts.settings();
   let hot = opts.hot();
   let canMatch = false;
@@ -211,6 +238,7 @@ export function startScanner(opts: ScannerOptions): Scanner {
     // 只有标题匹配需要题库与总开关。
     canMatch = settings.enabled && hot.length > 0;
     ensureStyle();
+    syncSkeletons();
     document.querySelectorAll(CARD_SEL).forEach((card) => handleCard(card, canMatch));
   };
 

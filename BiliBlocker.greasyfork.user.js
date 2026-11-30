@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.1
+// @version      0.6.2
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -311,7 +311,11 @@
     ".bili-video-card",
     ".feed-card",
     ".bili-video-card.is-rcmd",
-    ".recommended-container .bili-video-card"
+    ".recommended-container .bili-video-card",
+    // 首页「直播推荐」「番剧推荐」这类单卡：不是 .bili-video-card，单独占一格
+    ".bili-live-card",
+    ".floor-card.single-card",
+    ".floor-single-card"
   ];
   var TITLE_SELECTORS = [".bili-video-card__info--tit", 'h3[class*="tit"]', "a[title]"];
   var STYLE_ID = "zbb-style";
@@ -407,6 +411,20 @@
       hideCard(card);
       opts.onHit(title, result);
     };
+    const syncSkeletons = () => {
+      for (const el of Array.from(document.querySelectorAll(".floor-skeleton"))) {
+        const empty = !(el.textContent || "").trim() && !el.querySelector("a[href]");
+        const target = layoutItemOf(el);
+        if (empty) {
+          if (target.getAttribute("data-zbb") !== "1") hideCard(el);
+          continue;
+        }
+        if (target.getAttribute("data-zbb") === "1") {
+          target.style.removeProperty("display");
+          target.removeAttribute("data-zbb");
+        }
+      }
+    };
     let settings = opts.settings();
     let hot = opts.hot();
     let canMatch = false;
@@ -416,6 +434,7 @@
       hot = opts.hot();
       canMatch = settings.enabled && hot.length > 0;
       ensureStyle();
+      syncSkeletons();
       document.querySelectorAll(CARD_SEL).forEach((card) => handleCard(card, canMatch));
     };
     const scanPending = () => {
@@ -2319,7 +2338,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.2</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
