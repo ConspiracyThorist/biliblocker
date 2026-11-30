@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.3.0
+// @version      1.3.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -1812,10 +1812,10 @@ a:hover > [data-zbb-up],
     partition: "分区",
     allow: "白名单"
   };
-  function kindHint(kind) {
-    if (kind === "auto") return "自动识别：/…/ 正则、BV 号、长数字 UID，其余按标题关键词；写 up: / title: / part: 可按字段包含匹配";
-    return `当前指定为「${KIND_LABEL[kind === "keyword" ? "keyword" : kind]}」，不再自动猜测`;
+  function kindLabel(kind) {
+    return KIND_LABEL[kind];
   }
+  var AUTO_HINT = "自动判断：/…/ 当正则；BV 号当单视频；5 位以上纯数字当 UID；其余当标题关键词。写 up: / title: / part: 可限定匹配字段。";
   function isRegexLiteral(text) {
     if (text.length < 3 || text[0] !== "/") return false;
     for (let i = text.length - 1; i > 0; i -= 1) {
@@ -1838,34 +1838,24 @@ a:hover > [data-zbb-up],
   function parseQuickLine(raw, kind = "auto") {
     const text = raw.trim();
     if (!text) return null;
-    const scoped = text.match(SCOPED);
-    if (scoped) {
-      const field = scoped[1].toLowerCase();
-      const label = field.startsWith("part") ? "分区" : field === "up" ? "UP 名" : "标题";
-      return { target: "keyword", value: text, note: `按 ${label} 字段包含匹配` };
-    }
+    if (SCOPED.test(text)) return { target: "keyword", value: text };
     const prefixed = text.match(/^(uid|bv|allow|re(?:gex)?)\s*[:：]\s*(.+)$/i);
     if (prefixed) {
       const token = prefixed[1].toLowerCase();
       const value = prefixed[2].trim();
-      if (token === "uid") return { target: "uid", value, note: "按 UID 添加" };
-      if (token === "bv") return { target: "bv", value, note: "按 BV 号添加" };
-      if (token === "allow") return { target: "allow", value, note: "按白名单添加" };
-      return { target: "keyword", value: asRegexLiteral(value), note: "按正则添加" };
+      if (token === "uid") return { target: "uid", value };
+      if (token === "bv") return { target: "bv", value };
+      if (token === "allow") return { target: "allow", value };
+      return { target: "keyword", value: asRegexLiteral(value) };
     }
     if (kind !== "auto") {
-      if (kind === "regex") {
-        return { target: "keyword", value: isRegexLiteral(text) ? text : asRegexLiteral(text), note: "按正则添加" };
-      }
-      return { target: kind, value: text, note: `按${KIND_LABEL[kind]}添加` };
+      if (kind === "regex") return { target: "keyword", value: isRegexLiteral(text) ? text : asRegexLiteral(text) };
+      return { target: kind, value: text };
     }
-    if (isRegexLiteral(text)) return { target: "keyword", value: text, note: "识别为正则（关键词列表，按 /…/ 解释）" };
-    if (looksLikeBv(text)) return { target: "bv", value: text, note: "识别为 BV 号" };
-    if (/^\d+$/.test(text)) {
-      if (text.length >= 5) return { target: "uid", value: text, note: "识别为 UID" };
-      return { target: "keyword", value: text, note: "短数字按标题关键词添加（要当 UID 请点上方 UID）" };
-    }
-    return { target: "keyword", value: text, note: "按标题关键词添加" };
+    if (isRegexLiteral(text)) return { target: "keyword", value: text };
+    if (looksLikeBv(text)) return { target: "bv", value: text };
+    if (/^\d+$/.test(text) && text.length >= 5) return { target: "uid", value: text };
+    return { target: "keyword", value: text };
   }
   function parseQuickInput(text, kind = "auto") {
     const hits = [];
@@ -1955,7 +1945,9 @@ a:hover > [data-zbb-up],
 .zbb-btn.pink{background:var(--pink);border-color:var(--pink);color:#2a0d15;font-weight:600}
 .zbb-btn.ghost{background:transparent}
 .zbb-btn.sm{padding:3px 9px;font-size:11.5px}
-.zbb-hint{font-size:11px;color:var(--text3);margin:6px 2px 0}
+.zbb-hint{font-size:11px;color:var(--text3);margin:6px 2px 0;display:flex;align-items:center;gap:5px}
+.zbb-q{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;border:1px solid var(--line);color:var(--text3);font:600 10px/1 system-ui;font-style:normal;cursor:help;flex:0 0 auto}
+.zbb-q:hover{border-color:var(--pink-line);color:#fb7299}
 .zbb-group{border:1px solid var(--line-soft);border-radius:11px;background:var(--surface);margin-top:8px;overflow:hidden}
 .zbb-ghead{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;user-select:none}
 .zbb-ghead .gname{font-size:12.5px;font-weight:600}
@@ -1970,6 +1962,7 @@ a:hover > [data-zbb-up],
 .zbb-row{display:flex;align-items:center;gap:10px;padding:9px 1px;border-bottom:1px solid var(--line-soft)}
 .zbb-row:last-child{border-bottom:0}
 .zbb-row .label{font-size:12.5px}
+.zbb-row .label{display:flex;align-items:center;gap:4px}
 .zbb-row .desc{font-size:11px;color:var(--text3);margin-top:1px}
 .zbb-tgl{width:34px;height:19px;border-radius:999px;background:#3a3e46;position:relative;flex:none;cursor:pointer;border:0;padding:0}
 .zbb-tgl::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#e9eaee;transition:transform .15s}
@@ -2051,7 +2044,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.1</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2068,9 +2061,9 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         return;
       }
       const { hits, skipped } = parseQuickInput(input.value, quickKind);
-      const lines = hits.slice(0, 5).map((h) => `「${h.value}」→ ${h.note}`);
-      if (hits.length > 5) lines.push(`…共 ${hits.length} 条`);
-      if (skipped.length) lines.push(`跳过 ${skipped.length} 条`);
+      const lines = hits.slice(0, 5).map((h) => `${h.value} → ${kindLabel(h.target)}`);
+      if (hits.length > 5) lines.push(`共 ${hits.length} 条`);
+      if (skipped.length) lines.push(`${skipped.length} 条没认出来`);
       box.textContent = lines.join("\n");
     };
     root.addEventListener("input", (event) => {
@@ -2135,7 +2128,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           <span><i class="zbb-sw" style="background:var(--blue)"></i>规则命中 <b>${counts.rule}</b></span>
           <span><i class="zbb-sw" style="background:#e5a54b"></i>其它 <b>${counts.other}</b></span>
         </div>
-        <div class="zbb-hint">来源分布取最近 ${st.records.length} 条记录</div>
+        <div class="zbb-hint">${q(`按最近 ${st.records.length} 条命中统计`)}</div>
       </div>
       <div class="zbb-sect"><h4>最近拦截</h4><span class="more" data-act="tab-log">全部 →</span></div>
       <div class="zbb-card" style="padding:2px 13px">${recent.length ? recent.map(hitRow).join("") : '<div class="zbb-empty">还没有拦截记录</div>'}</div>
@@ -2202,6 +2195,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     <div class="zbb-row"><span class="label">${label}</span><span class="zbb-spacer"></span>
       <input class="zbb-num" data-num="${key}" value="${value}" style="width:56px;text-align:right;background:#141518;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:3px 7px;font:inherit;font-size:12px">${unit}
     </div>`;
+    const q = (tip) => `<i class="zbb-q" title="${esc(tip)}">!</i>`;
     const quickKindRow = () => {
       const kinds = [
         ["auto", "自动"],
@@ -2213,9 +2207,10 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         ["partition", "分区"],
         ["allow", "白名单"]
       ];
-      return `<div class="zbb-quick-kinds">${kinds.map(
-        ([k, label]) => `<button class="zbb-kchip${quickKind === k ? " on" : ""}" data-act="quick-kind" data-kind="${k}">${label}</button>`
-      ).join("")}</div>`;
+      return `<div class="zbb-quick-kinds">${kinds.map(([k, label]) => {
+        const chip = `<button class="zbb-kchip${quickKind === k ? " on" : ""}" data-act="quick-kind" data-kind="${k}">${label}</button>`;
+        return k === "auto" && quickKind === "auto" ? chip + q(AUTO_HINT) : chip;
+      }).join("")}</div>`;
     };
     const renderRules = (st) => {
       const r = st.settings.rules;
@@ -2227,7 +2222,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           <button class="zbb-btn pink" data-act="quick-add">添加</button>
         </div>
         <div class="zbb-quick-preview" id="zbb-quick-preview"></div>
-        <div class="zbb-hint">${esc(kindHint(quickKind))}</div>
       </div>
       ${group("keywords", "标题关键词", chips(r.keywords, "keywords"), r.keywords.length)}
       ${group("upNames", "UP 主名", chips(r.upNames, "upNames"), r.upNames.length)}
@@ -2284,14 +2278,14 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         (m) => `<button class="zbb-mode ${Math.abs(s.threshold - m.n) < 5e-3 ? "on" : ""}" data-act="mode" data-n="${m.n}"><b>${m.name}</b><span>${m.n}</span></button>`
       ).join("")}
         </div>
-        <div class="zbb-hint">只影响「知乎题库」这一路；关键词与 UP 规则不受影响。</div>
+        <div class="zbb-hint">${q("只影响知乎题库这一路，关键词与 UP 规则不受影响")}</div>
       </div>
       <div class="zbb-sect"><h4>通用</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
         <div class="zbb-row"><div><div class="label">启用拦截</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.enabled ? "on" : ""}" data-act="toggle" data-key="enabled"></button></div>
         <div class="zbb-row"><div><div class="label">UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? "on" : ""}" data-act="toggle" data-key="upBlockEnabled"></button></div>
-        <div class="zbb-row"><div><div class="label">匿名贡献 UP 编号</div><div class="desc">只上传 mid 与昵称</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
-        <div class="zbb-row"><div><div class="label">评论区大图预加载</div><div class="desc">滚进视口就缓存原图，点开秒开；会多花一点流量</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? "on" : ""}" data-act="toggle" data-key="preloadCommentImages"></button></div>
+        <div class="zbb-row"><div class="label">匿名贡献 UP 编号 ${q("只上传 UP 编号与昵称，不含任何账号信息")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
+        <div class="zbb-row"><div class="label">评论区大图预加载 ${q("滚到图片附近就缓存原图，点开秒开；会多花一点流量")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? "on" : ""}" data-act="toggle" data-key="preloadCommentImages"></button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -2314,7 +2308,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           <span class="zbb-spacer"></span>
           <button class="zbb-btn sm ghost" data-act="export">导出配置</button>
         </div>
-        <div class="zbb-hint" id="zbb-import-msg">支持 biliHoyoFairy 导出的 JSON，导入只覆盖规则，不动题库与统计</div>
+        <div class="zbb-hint" id="zbb-import-msg">${q("支持 biliHoyoFairy 导出的 JSON；只覆盖规则，不动题库与统计")}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
       </div>`;
     };
@@ -2430,11 +2424,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       if (act === "quick-kind") {
         const kind = el.dataset.kind ?? "auto";
         quickKind = kind;
-        root.querySelectorAll(".zbb-kchip").forEach((chip) => {
-          chip.classList.toggle("on", chip.dataset.kind === kind);
-        });
-        const hint = root.querySelector(".zbb-quick-box .zbb-hint");
-        if (hint) hint.textContent = kindHint(kind);
+        const row = root.querySelector(".zbb-quick-kinds");
+        if (row) row.outerHTML = quickKindRow();
         updatePreview();
         return;
       }
