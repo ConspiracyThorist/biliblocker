@@ -521,6 +521,9 @@ function mountUi(): void {
         state.settings = { ...state.settings, ...patch } as Settings;
         saveSettings(patch);
         rebuild();
+        // 规则变了要重判已经看过的卡片，否则新加的规则要等刷新才生效
+        unhideAll();
+        scanner?.rescan();
         syncPill();
         cardActions.refresh();
         widget?.refresh();
