@@ -30,7 +30,8 @@ export interface CardInfo {
 }
 
 /** 普通视频的 goto 值；其它值一律视为推广位（专栏/课程/活动/番剧推广等） */
-const NORMAL_GOTO = new Set(['av', 'bv', 'live', 'cm', 'ad']);
+// 普通视频只有 av/bv；番剧、国创、影视（bangumi/ogv/cinema）都归到推广位，直播单独有开关
+const NORMAL_GOTO = new Set(['av', 'bv', 'cm', 'ad', 'live']);
 
 /** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */export function parseDuration(s: string | null | undefined): number | null {
   if (!s) return null;
