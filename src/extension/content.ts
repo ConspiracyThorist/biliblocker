@@ -1,6 +1,7 @@
 import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
 import { bvidFromCard, installCardActions } from '../core/cardActions';
 import { fetchVideoTags } from '../core/tags';
+import { prefetchTags } from '../core/tagPrefetch';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
 import { unwrapSettings } from '../core/store';
 import { installCommentImagePreload } from '../core/preload';
@@ -234,6 +235,8 @@ scanner = startScanner({
     if (settings.enabled && rules) {
       // 角标识别要遍历全卡节点，只有开了「广告卡 / 漫画卡」才付这份成本
       const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.hideManga });
+      // 标签只有联网查到过才有；没查到就不参与判定（响应层永远拿不到标签）
+      info.tags = tagsOf(bvidFromCard(card));
       const hit = matchCard(info, rules);
       if (hit) {
         pushRecord({
@@ -278,14 +281,48 @@ void load().then(() => {
   widget?.refresh();
 });
 
-/** 把「点标签加屏蔽词」落到配置里，并立刻重判一次（不用等后台广播回来） */
-function addKeyword(word: string): void {
+/** 标签是联网查来的，按 bvid 记在本页内存里；命中规则时直接隐藏对应卡片 */
+const tagCache = new Map<string, string[]>();
+
+function tagsOf(bvid: string): string[] {
+  return bvid ? (tagCache.get(bvid) ?? []) : [];
+}
+
+/** 收下标签：先缓存，再对页面上同一个 bvid 的卡片补一次判定 */
+function acceptTags(bvid: string, tags: string[]): void {
+  tagCache.set(bvid, tags);
+  if (!tags.length || !rules) return;
+  const cards = Array.from(document.querySelectorAll(`a[href*="${bvid}"]`))
+    .map((a) => a.closest('.bili-video-card, .feed-card'))
+    .filter((el): el is Element => !!el);
+  for (const card of cards) {
+    if (card.getAttribute('data-zbb') === '1') continue;
+    const info = extractCardInfo(card, { detectAd: false });
+    info.tags = tags;
+    const hit = matchCard(info, rules);
+    if (!hit) continue;
+    pushRecord({
+      biliTitle: info.title || extractTitle(card),
+      zhihuTitle: '',
+      score: 1,
+      reason: 'rule',
+      detail: hit.reason,
+      layer: 'dom',
+      at: Date.now(),
+    });
+    hideCard(card);
+  }
+}
+
+/** 点标签 → 加进「标签」规则，并把页面上已知标签的卡片立刻重判 */
+function addTag(word: string): void {
   const w = word.trim();
   if (!w) return;
   const current = settings.rules ?? DEFAULT_SETTINGS.rules;
-  if (current.keywords.includes(w)) return;
-  const rules = { ...current, keywords: [...current.keywords, w] };
+  if (current.tags.includes(w)) return;
+  const rules = { ...current, tags: [...current.tags, w] };
   applySettings({ rules });
+  for (const [bvid, tags] of tagCache) if (tags.includes(w)) acceptTags(bvid, tags);
   try {
     chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules } });
   } catch {
@@ -308,8 +345,16 @@ cardActions = installCardActions({
     unhideAll();
     scanner?.rescan();
   },
-  onAddKeyword: addKeyword,
+  onAddTag: addTag,
+  fetchTags: (bvid) => fetchVideoTags(bvid).then((t) => { tagCache.set(bvid, t); return t; }),
+});
+
+// 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 40 次
+prefetchTags({
+  cardSelector: '.bili-video-card, .feed-card',
+  bvidOf: bvidFromCard,
   fetchTags: fetchVideoTags,
+  onTags: acceptTags,
 });
 
 // 评论区过滤：必须在 document-start 装（评论组件是 Web Component，
