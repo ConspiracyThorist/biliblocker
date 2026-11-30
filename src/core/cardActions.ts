@@ -44,7 +44,10 @@ const CSS = `
   background:rgba(24,26,31,.96);color:#e8eaee;
   box-shadow:0 10px 28px rgba(0,0,0,.45);backdrop-filter:blur(8px);
   font:12px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  /* 浮层本身不吃指针：否则它盖住下一张卡时，指针落在浮层上，后一张卡收不到 hover */
+  pointer-events:none;
 }
+#${HOST_ID} button, #${HOST_ID} .tag{pointer-events:auto;}
 #${HOST_ID} .row{display:flex;gap:6px;align-items:center}
 #${HOST_ID} button{
   border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8eaee;
@@ -223,6 +226,9 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
       return;
     }
     if (card === current) return;
+    // 换到另一张卡：先把上一张的浮层收掉。
+    // 否则快速扫过一排卡片时，上一张的浮层会一直挂在那儿，看起来像「卡住了」。
+    if (host.style.display !== 'none') collapse();
     if (timer) clearTimeout(timer);
     current = card;
     timer = setTimeout(() => {
@@ -230,7 +236,6 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
     }, delay);
   };
 
-  /** 在同一张卡里从左半边滑到右半边时也要收起，否则浮层会一直挂着 */
   /**
    * 指针在卡片内移动时的判定。
    *
