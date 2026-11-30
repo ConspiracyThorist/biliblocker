@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.4.2
+// @version      1.4.3
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -480,7 +480,10 @@
   background:rgba(24,26,31,.96);color:#e8eaee;
   box-shadow:0 10px 28px rgba(0,0,0,.45);backdrop-filter:blur(8px);
   font:12px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  /* 浮层本身不吃指针：否则它盖住下一张卡时，指针落在浮层上，后一张卡收不到 hover */
+  pointer-events:none;
 }
+#${HOST_ID} button, #${HOST_ID} .tag{pointer-events:auto;}
 #${HOST_ID} .row{display:flex;gap:6px;align-items:center}
 #${HOST_ID} button{
   border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8eaee;
@@ -624,6 +627,7 @@
         return;
       }
       if (card === current) return;
+      if (host.style.display !== "none") collapse();
       if (timer) clearTimeout(timer);
       current = card;
       timer = setTimeout(() => {
@@ -2208,7 +2212,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.2</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.3</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
