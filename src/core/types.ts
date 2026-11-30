@@ -54,6 +54,12 @@ export interface Settings {
   comments: CommentRules;
   /** 评论区大图预加载（点开秒开） */
   preloadCommentImages: boolean;
+  /** 右下角悬浮窗是否显示 */
+  showPill: boolean;
+  /** 卡片悬停时是否显示「屏蔽此 UP」 */
+  showCardActions: boolean;
+  /** 卡片悬停时是否显示标签列表（点标签加屏蔽词） */
+  showCardTags: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -87,6 +93,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // 评论过滤默认关：它依赖 B 站组件内部数据结构，默认不开启更稳妥
   comments: DEFAULT_COMMENT_RULES,
   preloadCommentImages: true,
+  showPill: true,
+  showCardActions: true,
+  showCardTags: true,
 };
 
 export interface RemoteMeta {
