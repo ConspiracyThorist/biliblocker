@@ -1,4 +1,6 @@
-import { attachUpButton, cardOwner, extractTitle, hideCard, startScanner } from '../core/dom';
+import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
+import { bvidFromCard, installCardActions } from '../core/cardActions';
+import { fetchVideoTags } from '../core/tags';
 import { extractCardInfo } from '../core/rules/domCard';
 import { matchCard } from '../core/rules/rules';
 import { preparePool, type HotEntry } from '../core/engine';
@@ -361,7 +363,7 @@ installFeedHook({
 });
 
 // ---- DOM 兜底 ----
-startScanner({
+const scanner = startScanner({
   settings: () => state.settings,
   hot: () => allEntries(),
   onCard: (card) => {
@@ -390,10 +392,6 @@ startScanner({
       hideCard(card);
       return true;
     }
-    attachUpButton(card, owner, (o) => {
-      addUp(o.mid, o.name);
-      hideCard(card);
-    });
     return false;
   },
   onHit: (biliTitle, result) => {
@@ -408,10 +406,55 @@ startScanner({
   },
 });
 
+// ---- 卡片悬停操作（与扩展同一套 core/cardActions）----
+/** 点标签加屏蔽词：写进规则并当场重判 */
+function addKeyword(word: string): void {
+  const w = word.trim();
+  if (!w) return;
+  const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+  if (rules.keywords.includes(w)) return;
+  const next = { ...rules, keywords: [...rules.keywords, w] };
+  state.settings = { ...state.settings, rules: next };
+  saveSettings({ rules: next });
+  rebuild();
+  unhideAll();
+  scanner?.rescan();
+  widget?.refresh();
+}
+
+const cardActions = installCardActions({
+  cardSelector: '.bili-video-card, .feed-card',
+  settings: () => ({
+    showCardActions: state.settings.showCardActions !== false,
+    showCardTags: state.settings.showCardTags !== false,
+  }),
+  ownerOf: cardOwner,
+  bvidOf: bvidFromCard,
+  onBlockUp: (owner) => {
+    addUp(owner.mid, owner.name);
+    unhideAll();
+    scanner?.rescan();
+  },
+  onAddKeyword: addKeyword,
+  fetchTags: fetchVideoTags,
+});
+
 // ---- 浮窗（与扩展同一套 core/widget）----
+
+/** 悬浮窗开关：关掉就销毁，打开就重新挂 */
+function syncPill(): void {
+  if (state.settings.showPill === false) {
+    widget?.destroy();
+    widget = null;
+    return;
+  }
+  mountUi();
+}
+
 /** 油猴没有弹窗，开关和强度直接放在浮窗的展开面板里 */
 function mountUi(): void {
   if (widget || !document.documentElement) return;
+  if (state.settings.showPill === false) return;
   widget = mountWidget({
     getSession: () => sessionHits,
     getTotal: () => state.stats.total,
@@ -436,6 +479,8 @@ function mountUi(): void {
         state.settings = { ...state.settings, ...patch } as Settings;
         saveSettings(patch);
         rebuild();
+        syncPill();
+        cardActions.refresh();
         widget?.refresh();
       },
       onSyncSeed: () => void syncSeed(true),
