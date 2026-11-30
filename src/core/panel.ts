@@ -240,7 +240,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.4.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -521,6 +521,9 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         <div class="zbb-row"><div><div class="label">UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? 'on' : ''}" data-act="toggle" data-key="upBlockEnabled"></button></div>
         <div class="zbb-row"><div class="label">匿名贡献 UP 编号 ${q('只上传 UP 编号与昵称，不含任何账号信息')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? 'on' : ''}" data-act="toggle" data-key="contributeUps"></button></div>
         <div class="zbb-row"><div class="label">评论区大图预加载 ${q('滚到图片附近就缓存原图，点开秒开；会多花一点流量')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? 'on' : ''}" data-act="toggle" data-key="preloadCommentImages"></button></div>
+        <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? 'on' : ''}" data-act="toggle" data-key="showPill"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停按钮 ${q('鼠标停在卡片上时显示「屏蔽此 UP」')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? 'on' : ''}" data-act="toggle" data-key="showCardActions"></button></div>
+        <div class="zbb-row"><div class="label">卡片悬停标签 ${q('显示这个视频的标签，点一下加进屏蔽词')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? 'on' : ''}" data-act="toggle" data-key="showCardTags"></button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
