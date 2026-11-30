@@ -1,4 +1,6 @@
-import { attachUpButton, cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
+import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
+import { bvidFromCard, installCardActions } from '../core/cardActions';
+import { fetchVideoTags } from '../core/tags';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
 import { unwrapSettings } from '../core/store';
 import { installCommentImagePreload } from '../core/preload';
@@ -41,6 +43,7 @@ let sessionHits = 0;
 let flushTimer = 0;
 let loaded = false;
 let widget: ReturnType<typeof mountWidget> | null = null;
+let cardActions: ReturnType<typeof installCardActions> | null = null;
 let ups: UpEntry[] = [];
 
 function addUp(mid: number, name: string): void {
@@ -150,7 +153,19 @@ function applySettings(next: Partial<Settings>): void {
   unhideAll();
   scanner?.rescan();
   commentFilter?.rescan();
+  syncPill();
+  cardActions?.refresh();
   postState();
+}
+
+/** 悬浮窗开关：关掉就销毁，打开就重新挂 */
+function syncPill(): void {
+  if (settings.showPill === false) {
+    widget?.destroy();
+    widget = null;
+    return;
+  }
+  mountUi();
 }
 
 /** 题库只有一种存储结构：entries + 元信息 */
@@ -242,10 +257,6 @@ scanner = startScanner({
       hideCard(card);
       return true;
     }
-    attachUpButton(card, owner, (o) => {
-      addUp(o.mid, o.name);
-      hideCard(card);
-    });
     return false;
   },
   onHit: (biliTitle, result) => {
@@ -265,6 +276,40 @@ void load().then(() => {
   // 列表到达时可能已经有卡片渲染出来了，补扫一遍，别等到下一个定时周期
   scanner?.scan();
   widget?.refresh();
+});
+
+/** 把「点标签加屏蔽词」落到配置里，并立刻重判一次（不用等后台广播回来） */
+function addKeyword(word: string): void {
+  const w = word.trim();
+  if (!w) return;
+  const current = settings.rules ?? DEFAULT_SETTINGS.rules;
+  if (current.keywords.includes(w)) return;
+  const rules = { ...current, keywords: [...current.keywords, w] };
+  applySettings({ rules });
+  try {
+    chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules } });
+  } catch {
+    /* 扩展上下文失效时本地已生效 */
+  }
+}
+
+// 卡片悬停操作：整个页面只有一个浮层，由它自己跟随指针定位。
+// 这样 B 站重渲染卡片不会把按钮删掉，浮层盖住封面也能顺带挡住「悬停播放预览」。
+cardActions = installCardActions({
+  cardSelector: '.bili-video-card, .feed-card',
+  settings: () => ({
+    showCardActions: settings.showCardActions !== false,
+    showCardTags: settings.showCardTags !== false,
+  }),
+  ownerOf: cardOwner,
+  bvidOf: bvidFromCard,
+  onBlockUp: (owner) => {
+    addUp(owner.mid, owner.name);
+    unhideAll();
+    scanner?.rescan();
+  },
+  onAddKeyword: addKeyword,
+  fetchTags: fetchVideoTags,
 });
 
 // 评论区过滤：必须在 document-start 装（评论组件是 Web Component，
@@ -293,6 +338,7 @@ function currentVideo(): { title: string; up: string; uid: string } | undefined 
 
 function mountUi(): void {
   if (widget || !document.documentElement) return;
+  if (settings.showPill === false) return;
   widget = mountWidget({
     getSession: () => sessionHits,
     getTotal: () => statsTotal,
