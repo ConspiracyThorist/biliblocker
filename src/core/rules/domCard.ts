@@ -85,6 +85,7 @@ export function extractCardInfo(
     likes: null,
     isLive: false,
     isAd: false,
+    isManga: false,
   };
 
   info.title = pickText(card, CARD_TITLE_SELECTORS);
@@ -147,8 +148,15 @@ export function extractCardInfo(
       '';
   }
 
-  // 广告判定要遍历全卡节点，最贵，放在最后；未开启「屏蔽广告卡」时整段跳过
+  // 广告判定要遍历全卡节点，最贵，放在最后；未开启「广告卡 / 漫画卡」时整段跳过
   if (detectAd && !info.isLive) {
+    // 漫画推荐卡：跳漫画站、左上角「漫画」角标、或底部「更新至第 74 话」
+    const bottom = card.querySelector('.bili-video-card__info--bottom, [class*="info--bottom"]')?.textContent || '';
+    info.isManga =
+      !!card.querySelector('a[href*="manga.bilibili.com"]') ||
+      /更新至|第\s*\d+\s*话|连载中/.test(bottom) ||
+      Array.from(card.querySelectorAll('span,div')).some((el) => (el.textContent || '').trim() === '漫画');
+
     info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
     if (!info.isAd) {
       info.isAd = Array.from(card.querySelectorAll('span,div')).some((el) => {
