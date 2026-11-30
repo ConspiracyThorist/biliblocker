@@ -35,12 +35,8 @@ export interface RuleSet {
   block: Thresholds;
   hideAd: boolean;
   hideLive: boolean;
-  /** B 站漫画推荐卡：goto=cm、带「漫画」角标、或底部写着「更新至第 X 话」 */
-  hideManga: boolean;
-  /** 其它推广位：专栏 / 课程 / 活动专题 / 番剧影视推广等 */
-  hidePromo: boolean;
-  /** 番剧 / 国创 / 影视卡 */
-  hideBangumi: boolean;
+  /** 角标卡：命中的角标名（漫画 / 番剧 / 国创 / 专栏 / 活动 …） */
+  badgeKinds: string[];
   /** 反绕过：忽略空格/标点等分隔符后再匹配 */
   fuzzyMatch: boolean;
 }
@@ -66,9 +62,7 @@ export const DEFAULT_RULES: RuleSet = {
   },
   hideAd: true,
   hideLive: true,
-  hideManga: true,
-  hidePromo: true,
-  hideBangumi: true,
+  badgeKinds: ['漫画', '番剧', '国创', '动画', '电影', '电视剧', '纪录片', '综艺', '专栏', '课程', '课堂', '活动', '专题', '赛事', '游戏', '会员购', '放映厅', '大会员', '影视', '预约', '推广'],
   fuzzyMatch: true,
 };
 
@@ -84,10 +78,7 @@ export interface CompiledRules {
   block: Thresholds;
   hideAd: boolean;
   hideLive: boolean;
-  hideManga: boolean;
-  hidePromo: boolean;
-  /** 番剧 / 国创 / 影视卡 */
-  hideBangumi: boolean;
+  badgeKinds: Set<string>;
 }
 
 /** 编译一份规则；每张卡判定前只做一次 */
@@ -127,9 +118,7 @@ export function compileRules(set: RuleSet): CompiledRules {
     block: { ...DEFAULT_RULES.block, ...set.block },
     hideAd: set.hideAd !== false,
     hideLive: !!set.hideLive,
-    hideManga: set.hideManga !== false,
-    hidePromo: set.hidePromo !== false,
-    hideBangumi: set.hideBangumi !== false,
+    badgeKinds: new Set(set.badgeKinds ?? []),
   };
 }
 
@@ -156,9 +145,7 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
   const b = rules.block;
 
   if (rules.hideAd && info.isAd) return { reason: '广告卡' };
-  if (rules.hideManga && info.isManga) return { reason: '漫画卡' };
-  if (rules.hidePromo && info.isPromo) return { reason: '推广卡' };
-  if (rules.hideBangumi && info.isBangumi) return { reason: '番剧卡' };
+  if (info.badgeKind && rules.badgeKinds.has(info.badgeKind)) return { reason: `角标:${info.badgeKind}` };
   if (rules.hideLive && info.isLive) return { reason: '直播卡' };
 
   // 标签：只有联网查到过才判（响应层拿不到标签）
