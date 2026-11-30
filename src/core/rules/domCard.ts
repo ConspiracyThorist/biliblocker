@@ -46,6 +46,7 @@ export const LIVE_CARD_SELECTOR = '.bili-live-card, [class*="live-card"]';
 
 export const MANGA_BADGES = new Set(['漫画', '哔哩哔哩漫画']);
 /** 明确的推广类角标；命中就按推广位处理 */
+export const BANGUMI_BADGES = new Set(['番剧', '国创', '动画', '电影', '电视剧', '纪录片', '综艺']);
 export const PROMO_BADGES = new Set([
   '专栏',
   '课程',
@@ -56,15 +57,8 @@ export const PROMO_BADGES = new Set([
   '游戏',
   '会员购',
   '放映厅',
-  '番剧',
-  '国创',
-  '动画',
-  '电影',
-  '电视剧',
   '大会员',
   '影视',
-  '纪录片',
-  '综艺',
   '直播',
   '预约',
 ]);
@@ -113,6 +107,7 @@ export function extractCardInfo(
     tags: [],
     isManga: false,
     isPromo: false,
+    isBangumi: false,
   };
 
   info.title = pickText(card, CARD_TITLE_SELECTORS);
@@ -184,6 +179,13 @@ export function extractCardInfo(
       /更新至|第\s*\d+\s*话|连载中/.test(bottom) ||
       Array.from(card.querySelectorAll('span,div')).some((el) => MANGA_BADGES.has((el.textContent || '').trim()));
 
+    // 番剧 / 国创卡：跳 bangumi 站，或角标写着番剧类名称
+    info.isBangumi =
+      !!card.querySelector('a[href*="bangumi.bilibili.com"], a[href*="/bangumi/"]') ||
+      Array.from(card.querySelectorAll('span,div,em,i'))
+        .map((el) => (el.textContent || '').trim())
+        .some((tx) => BANGUMI_BADGES.has(tx));
+
     info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
     if (!info.isAd) {
       info.isAd = Array.from(card.querySelectorAll('span,div')).some((el) => {
@@ -194,7 +196,7 @@ export function extractCardInfo(
 
     // 其它推广位：没有视频/直播链接，且角标是这些推广类名词之一。
     // 只认明确角标，避免把「普通视频但缺 href」误判成推广。
-    if (!info.isAd && !info.isManga) {
+    if (!info.isAd && !info.isManga && !info.isBangumi) {
       const promoBadge = Array.from(card.querySelectorAll('span,div,em,i'))
         .map((el) => (el.textContent || '').trim())
         .some((tx) => PROMO_BADGES.has(tx));
