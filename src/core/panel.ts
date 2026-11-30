@@ -11,6 +11,7 @@ import type { HitRecord, Settings } from './types';
 import type { RuleSet } from './rules/rules';
 import type { CommentRules } from './comments';
 import { buildExport, parseImport } from './rules/import';
+import { KNOWN_BADGES } from './rules/domCard';
 import { AUTO_HINT, kindLabel, parseQuickInput, type QuickKind } from './rules/quickadd';
 
 export interface PanelState {
@@ -240,7 +241,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.6.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.7.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -493,10 +494,14 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         '卡片类型',
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? 'on' : ''}" data-act="toggle-rule" data-key="hideAd"></button></div>
-          <div class="zbb-row"><span class="label">漫画推荐卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideManga ? 'on' : ''}" data-act="toggle-rule" data-key="hideManga"></button></div>
-          <div class="zbb-row"><span class="label">番剧 / 国创卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideBangumi ? 'on' : ''}" data-act="toggle-rule" data-key="hideBangumi"></button></div>
-          <div class="zbb-row"><span class="label">推广位（专栏 / 课程 / 活动…）</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hidePromo ? 'on' : ''}" data-act="toggle-rule" data-key="hidePromo"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? 'on' : ''}" data-act="toggle-rule" data-key="hideLive"></button></div>
+          <div class="zbb-row" style="border:0"><span class="label">角标卡 ${q('左上角带这些角标的卡片：漫画、番剧、国创、专栏、活动…，点一下开关某一类')}</span></div>
+          <div class="zbb-quick-kinds" style="padding:0 11px 10px">${[...KNOWN_BADGES]
+            .map(
+              (name) =>
+                `<button class="zbb-kchip${r.badgeKinds.includes(name) ? ' on' : ''}" data-act="toggle-badge" data-name="${esc(name)}">${esc(name)}</button>`,
+            )
+            .join('')}</div>
          </div>`,
       )}
       ${group(
@@ -644,7 +649,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       return;
     }
     if (act === 'toggle-rule') {
-      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'hideManga' | 'hidePromo' | 'hideBangumi';
+      const key = el.dataset.key as 'hideAd' | 'hideLive';
       patchRules({ [key]: !st.settings.rules[key] } as Partial<RuleSet>);
       return;
     }
@@ -669,6 +674,14 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
       body?.classList.toggle('zbb-hidden');
       el.querySelector('.chev')!.textContent = body?.classList.contains('zbb-hidden') ? '›' : '⌄';
+      return;
+    }
+    if (act === 'toggle-badge') {
+      const name = el.dataset.name ?? '';
+      if (!name) return;
+      const cur = st.settings.rules.badgeKinds;
+      const next = cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name];
+      patchRules({ badgeKinds: next });
       return;
     }
     if (act === 'add-partition') {
