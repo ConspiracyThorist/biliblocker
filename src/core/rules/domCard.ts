@@ -182,7 +182,7 @@ export function extractCardInfo(
     info.isManga =
       !!card.querySelector('a[href*="manga.bilibili.com"]') ||
       /更新至|第\s*\d+\s*话|连载中/.test(bottom) ||
-      Array.from(card.querySelectorAll('span,div')).some((el) => (el.textContent || '').trim() === '漫画');
+      Array.from(card.querySelectorAll('span,div')).some((el) => MANGA_BADGES.has((el.textContent || '').trim()));
 
     info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
     if (!info.isAd) {
