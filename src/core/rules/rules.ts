@@ -35,6 +35,8 @@ export interface RuleSet {
   hideLive: boolean;
   /** B 站漫画推荐卡：goto=cm、带「漫画」角标、或底部写着「更新至第 X 话」 */
   hideManga: boolean;
+  /** 其它推广位：专栏 / 课程 / 活动专题 / 番剧影视推广等 */
+  hidePromo: boolean;
   /** 反绕过：忽略空格/标点等分隔符后再匹配 */
   fuzzyMatch: boolean;
 }
@@ -60,6 +62,7 @@ export const DEFAULT_RULES: RuleSet = {
   hideAd: true,
   hideLive: false,
   hideManga: true,
+  hidePromo: true,
   fuzzyMatch: true,
 };
 
@@ -75,6 +78,7 @@ export interface CompiledRules {
   hideAd: boolean;
   hideLive: boolean;
   hideManga: boolean;
+  hidePromo: boolean;
 }
 
 /** 编译一份规则；每张卡判定前只做一次 */
@@ -114,6 +118,7 @@ export function compileRules(set: RuleSet): CompiledRules {
     hideAd: set.hideAd !== false,
     hideLive: !!set.hideLive,
     hideManga: set.hideManga !== false,
+    hidePromo: set.hidePromo !== false,
   };
 }
 
@@ -141,6 +146,7 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
 
   if (rules.hideAd && info.isAd) return { reason: '广告卡' };
   if (rules.hideManga && info.isManga) return { reason: '漫画卡' };
+  if (rules.hidePromo && info.isPromo) return { reason: '推广卡' };
   if (rules.hideLive && info.isLive) return { reason: '直播卡' };
 
   if (info.views != null) {
