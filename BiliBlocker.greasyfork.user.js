@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.5.1
+// @version      1.5.2
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -876,6 +876,7 @@
   var CARD_MID_ATTR_SELECTOR = "[data-mid],[data-up-mid],[data-user-id]";
   var CARD_MID_ATTRS = ["data-mid", "data-up-mid", "data-user-id"];
   var LIVE_CARD_SELECTOR = '.bili-live-card, [class*="live-card"]';
+  var MANGA_BADGES = /* @__PURE__ */ new Set(["漫画", "哔哩哔哩漫画"]);
   var PROMO_BADGES = /* @__PURE__ */ new Set([
     "专栏",
     "课程",
@@ -978,7 +979,7 @@
     }
     if (detectAd && !info.isLive) {
       const bottom = card.querySelector('.bili-video-card__info--bottom, [class*="info--bottom"]')?.textContent || "";
-      info.isManga = !!card.querySelector('a[href*="manga.bilibili.com"]') || /更新至|第\s*\d+\s*话|连载中/.test(bottom) || Array.from(card.querySelectorAll("span,div")).some((el) => (el.textContent || "").trim() === "漫画");
+      info.isManga = !!card.querySelector('a[href*="manga.bilibili.com"]') || /更新至|第\s*\d+\s*话|连载中/.test(bottom) || Array.from(card.querySelectorAll("span,div")).some((el) => MANGA_BADGES.has((el.textContent || "").trim()));
       info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
       if (!info.isAd) {
         info.isAd = Array.from(card.querySelectorAll("span,div")).some((el) => {
@@ -2320,7 +2321,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.5.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.5.2</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
