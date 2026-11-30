@@ -206,7 +206,20 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
     return x < rect.left + rect.width / 2;
   };
 
+  /** 指针是否落在浮层矩形里（浮层不吃指针，所以只能按坐标判断） */
+  const insidePopover = (event: Event): boolean => {
+    if (host.style.display === 'none') return false;
+    const ev = event as MouseEvent;
+    const x = ev.clientX;
+    const y = ev.clientY;
+    if (typeof x !== 'number' || typeof y !== 'number' || Number.isNaN(x)) return false;
+    const rect = host.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+
   const onOver = (event: Event): void => {
+    if (stopped || insidePopover(event)) return;
     if (stopped) return;
     const target = event.target as Element | null;
     if (!target || typeof target.closest !== 'function') return;
@@ -246,6 +259,8 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
    */
   const onMove = (event: Event): void => {
     if (stopped || !current) return;
+    // 在浮层矩形内（点标签的过程中）一律保持显示
+    if (insidePopover(event)) return;
     const target = event.target as Element | null;
     if (target && typeof target.closest === 'function' && target.closest(`#${HOST_ID}`)) return;
     const card = current;
