@@ -227,9 +227,6 @@ scanner = startScanner({
   settings: () => settings,
   hot: () => pool,
   onCard: (card) => {
-    // 已经挂过按钮的卡片直接跳过，避免每轮扫描重复做 DOM 查询
-    if (card.querySelector('[data-zbb-up]')) return false;
-
     // 规则层（关键词/UP/UID/BV/分区/数值/卡片类型）：按 DOM 抽到的信息判，
     // 与 MAIN world 的网络层用同一套 matchCard，两层结论一致。
     if (settings.enabled && rules) {
