@@ -3,10 +3,7 @@
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-> **版本说明**：正式版发布之前，版本号一律是 `0.x.y`。
-> 早期发布过的 `1.0.0`–`1.8.0` 属于开发期内部编号，已折算进下面的 `0.x` 记录；
-> 对应的 GitHub Release（tag `v1.x`）按要求保持原样不动，仅作历史存档。
-> 等到宣布正式版时，从 `1.0.0` 重新起算。
+版本号在正式版发布前保持 `0.x.y`。
 
 ## [Unreleased]
 
