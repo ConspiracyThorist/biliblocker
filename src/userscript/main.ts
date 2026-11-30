@@ -370,7 +370,7 @@ const scanner = startScanner({
   onCard: (card) => {
     // 规则层（关键词/UP/UID/BV/分区/数值/卡片类型）：与扩展版一致，先判规则再判标题
     if (state.settings.enabled && state.rules) {
-      const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.hideManga });
+      const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.badgeKinds.size > 0 });
       info.tags = tagsOf(bvidFromCard(card));
       const hit = matchCard(info, state.rules);
       if (hit) {
