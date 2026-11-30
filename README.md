@@ -130,3 +130,4 @@ MIT，版权归 ConspiracyThorist。
 移植并改写了 [biliHoyoFairy](https://github.com/gendu-amd/biliHoyoFairy)（MIT）与 bili-comment-preload
 的部分代码，按 MIT 要求保留其版权声明；具体文件与改动见
 [docs/architecture.md](./docs/architecture.md#移植说明)。
+
