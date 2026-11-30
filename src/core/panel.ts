@@ -240,7 +240,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.5.2</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.6.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -404,6 +404,20 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
     if (list) list.innerHTML = logRows(st);
   };
 
+  /**
+   * 分区是有限集合，直接给备选：点一下就加，不用手打。
+   * 已经加过的置灰不可点，避免重复。
+   */
+  const PARTITION_PRESETS = ['番剧', '国创', '动画', '电影', '电视剧', '纪录片', '综艺', '游戏', '鬼畜', '音乐', '舞蹈', '科技', '生活', '美食', '动物', '汽车', '时尚', '资讯', '娱乐', '知识'];
+
+  const partitionPresets = (chosen: string[]): string => {
+    const has = new Set(chosen);
+    return `<div class="zbb-quick-kinds">${PARTITION_PRESETS.map(
+      (name) =>
+        `<button class="zbb-kchip${has.has(name) ? ' on' : ''}" data-act="add-partition" data-name="${esc(name)}">${esc(name)}</button>`,
+    ).join('')}</div>`;
+  };
+
   const chips = (list: string[], group: string): string =>
     list.length
       ? list.map((v, i) => `<span class="zbb-chip">${esc(v)}<i data-act="del" data-group="${group}" data-i="${i}">×</i></span>`).join('')
@@ -459,7 +473,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${group('upNames', 'UP 主名', chips(r.upNames, 'upNames'), r.upNames.length)}
       ${group('uids', 'UID', chips(r.uids, 'uids'), r.uids.length)}
       ${group('bvids', 'BV 号', chips(r.bvids, 'bvids'), r.bvids.length)}
-      ${group('partitions', '分区', chips(r.partitions, 'partitions'), r.partitions.length)}
+      ${group('partitions', '分区', partitionPresets(r.partitions) + chips(r.partitions, 'partitions'), r.partitions.length)}
       ${group('allowKeywords', '白名单', chips(r.allowKeywords, 'allowKeywords'), r.allowKeywords.length)}
       ${group('tags', '标签（联网查得）', chips(r.tags, 'tags'), r.tags.length)}
       ${group(
@@ -480,6 +494,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? 'on' : ''}" data-act="toggle-rule" data-key="hideAd"></button></div>
           <div class="zbb-row"><span class="label">漫画推荐卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideManga ? 'on' : ''}" data-act="toggle-rule" data-key="hideManga"></button></div>
+          <div class="zbb-row"><span class="label">番剧 / 国创卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideBangumi ? 'on' : ''}" data-act="toggle-rule" data-key="hideBangumi"></button></div>
           <div class="zbb-row"><span class="label">推广位（专栏 / 课程 / 活动…）</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hidePromo ? 'on' : ''}" data-act="toggle-rule" data-key="hidePromo"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? 'on' : ''}" data-act="toggle-rule" data-key="hideLive"></button></div>
          </div>`,
@@ -629,7 +644,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       return;
     }
     if (act === 'toggle-rule') {
-      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'hideManga' | 'hidePromo';
+      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'hideManga' | 'hidePromo' | 'hideBangumi';
       patchRules({ [key]: !st.settings.rules[key] } as Partial<RuleSet>);
       return;
     }
@@ -654,6 +669,14 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
       body?.classList.toggle('zbb-hidden');
       el.querySelector('.chev')!.textContent = body?.classList.contains('zbb-hidden') ? '›' : '⌄';
+      return;
+    }
+    if (act === 'add-partition') {
+      const name = el.dataset.name ?? '';
+      if (!name) return;
+      const cur = st.settings.rules.partitions;
+      if (cur.includes(name)) return;
+      patchRules({ partitions: [...cur, name] });
       return;
     }
     if (act === 'log-filter') {
