@@ -10,9 +10,9 @@
  * 由 `compileScopedKeywords` 解释（字段包含匹配），不要拆成前缀 + 值。
  */
 
-export type QuickKind = 'auto' | 'keyword' | 'up' | 'uid' | 'bv' | 'regex' | 'partition' | 'allow';
+export type QuickKind = 'auto' | 'keyword' | 'up' | 'uid' | 'bv' | 'regex' | 'partition' | 'allow' | 'tags';
 
-export type QuickTarget = 'keyword' | 'up' | 'uid' | 'bv' | 'partition' | 'allow';
+export type QuickTarget = 'keyword' | 'up' | 'uid' | 'bv' | 'partition' | 'allow' | 'tags';
 
 export interface QuickHit {
   /** 落到哪一类规则；keyword 里可能带 title: / up: / part: 作用域 */
@@ -34,6 +34,7 @@ const KIND_LABEL: Record<QuickTarget | 'regex', string> = {
   regex: '正则',
   partition: '分区',
   allow: '白名单',
+  tags: '标签',
 };
 
 export function kindLabel(kind: QuickTarget | 'regex'): string {
