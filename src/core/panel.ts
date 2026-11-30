@@ -238,7 +238,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.2.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.3.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -475,6 +475,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? 'on' : ''}" data-act="toggle-rule" data-key="hideAd"></button></div>
           <div class="zbb-row"><span class="label">漫画推荐卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideManga ? 'on' : ''}" data-act="toggle-rule" data-key="hideManga"></button></div>
+          <div class="zbb-row"><span class="label">推广位（专栏 / 课程 / 活动…）</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hidePromo ? 'on' : ''}" data-act="toggle-rule" data-key="hidePromo"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? 'on' : ''}" data-act="toggle-rule" data-key="hideLive"></button></div>
          </div>`,
       )}
@@ -620,7 +621,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       return;
     }
     if (act === 'toggle-rule') {
-      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'hideManga';
+      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'hideManga' | 'hidePromo';
       patchRules({ [key]: !st.settings.rules[key] } as Partial<RuleSet>);
       return;
     }
