@@ -20,10 +20,17 @@ export interface CardInfo {
   isAd: boolean;
   /** B 站漫画推荐（goto=cm / cm_info）：单独一类，便于单独开关 */
   isManga: boolean;
+  /**
+   * 其它推广位：专栏、课程、活动专题、番剧/影视推广、游戏推广等，
+   * 凡是 goto 不是普通视频（av/bv）也不属于直播/漫画/广告的，都归到这里。
+   */
+  isPromo: boolean;
 }
 
-/** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */
-export function parseDuration(s: string | null | undefined): number | null {
+/** 普通视频的 goto 值；其它值一律视为推广位（专栏/课程/活动/番剧推广等） */
+const NORMAL_GOTO = new Set(['av', 'bv', 'live', 'cm', 'ad']);
+
+/** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */export function parseDuration(s: string | null | undefined): number | null {
   if (!s) return null;
   const parts = s.trim().split(':').map((x) => parseInt(x, 10));
   if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return null;
@@ -73,5 +80,6 @@ export function normFeedItem(it: unknown): CardInfo | null {
     isLive: goto === 'live' || !!node.live_info,
     isAd: goto === 'ad' || !!node.ad_info || !!node.is_ad,
     isManga: goto === 'cm' || !!node.cm_info || !!node.comic_info,
+    isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()),
   };
 }
