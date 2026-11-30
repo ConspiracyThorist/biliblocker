@@ -549,7 +549,7 @@ if (document.documentElement) mountUi();
 else document.addEventListener('DOMContentLoaded', mountUi, { once: true });
 
 if (typeof GM_registerMenuCommand === 'function') {
-  GM_registerMenuCommand('打开知乎屏蔽面板', () => {
+  GM_registerMenuCommand('打开 BiliBlocker 面板', () => {
     mountUi();
     widget?.open();
   });

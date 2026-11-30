@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.5
+// @version      0.6.6
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -2309,7 +2309,7 @@
   }
   function tagOf(rec) {
     if (rec.reason === "rule") return { cls: "rule", text: rec.detail ? rec.detail.split(":")[0] : "规则" };
-    if (bucket(rec) === "zhihu") return { cls: "zh", text: "知乎题库" };
+    if (bucket(rec) === "zhihu") return { cls: "zh", text: "搬运热榜" };
     return { cls: "up", text: "UP 库" };
   }
   function matchesLogFilter(rec, query, filter) {
@@ -2343,7 +2343,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.5</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.6</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2423,7 +2423,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           <i style="width:${pct(counts.other)};background:#e5a54b"></i>
         </div>
         <div class="zbb-legend">
-          <span><i class="zbb-sw" style="background:var(--pink)"></i>知乎搬运 <b>${counts.zhihu}</b></span>
+          <span><i class="zbb-sw" style="background:var(--pink)"></i>搬运热榜 <b>${counts.zhihu}</b></span>
           <span><i class="zbb-sw" style="background:var(--blue)"></i>规则命中 <b>${counts.rule}</b></span>
           <span><i class="zbb-sw" style="background:#e5a54b"></i>其它 <b>${counts.other}</b></span>
         </div>
@@ -2593,7 +2593,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         (m) => `<button class="zbb-mode ${Math.abs(s.threshold - m.n) < 5e-3 ? "on" : ""}" data-act="mode" data-n="${m.n}"><b>${m.name}</b><span>${m.n}</span></button>`
       ).join("")}
         </div>
-        <div class="zbb-hint">${q("只影响知乎题库这一路，关键词与 UP 规则不受影响")}</div>
+        <div class="zbb-hint">${q("只影响搬运热榜这一路，关键词与 UP 规则不受影响")}</div>
       </div>
       <div class="zbb-sect"><h4>通用</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -3849,7 +3849,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
   if (document.documentElement) mountUi();
   else document.addEventListener("DOMContentLoaded", mountUi, { once: true });
   if (typeof GM_registerMenuCommand === "function") {
-    GM_registerMenuCommand("打开知乎屏蔽面板", () => {
+    GM_registerMenuCommand("打开 BiliBlocker 面板", () => {
       mountUi();
       widget?.open();
     });

@@ -202,7 +202,7 @@ function bucket(rec: HitRecord): 'zhihu' | 'rule' | 'other' {
 
 function tagOf(rec: HitRecord): { cls: string; text: string } {
   if (rec.reason === 'rule') return { cls: 'rule', text: rec.detail ? rec.detail.split(':')[0] : '规则' };
-  if (bucket(rec) === 'zhihu') return { cls: 'zh', text: '知乎题库' };
+  if (bucket(rec) === 'zhihu') return { cls: 'zh', text: '搬运热榜' };
   return { cls: 'up', text: 'UP 库' };
 }
 
@@ -241,7 +241,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.5</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.6</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -332,7 +332,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
           <i style="width:${pct(counts.other)};background:#e5a54b"></i>
         </div>
         <div class="zbb-legend">
-          <span><i class="zbb-sw" style="background:var(--pink)"></i>知乎搬运 <b>${counts.zhihu}</b></span>
+          <span><i class="zbb-sw" style="background:var(--pink)"></i>搬运热榜 <b>${counts.zhihu}</b></span>
           <span><i class="zbb-sw" style="background:var(--blue)"></i>规则命中 <b>${counts.rule}</b></span>
           <span><i class="zbb-sw" style="background:#e5a54b"></i>其它 <b>${counts.other}</b></span>
         </div>
@@ -540,7 +540,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
             )
             .join('')}
         </div>
-        <div class="zbb-hint">${q('只影响知乎题库这一路，关键词与 UP 规则不受影响')}</div>
+        <div class="zbb-hint">${q('只影响搬运热榜这一路，关键词与 UP 规则不受影响')}</div>
       </div>
       <div class="zbb-sect"><h4>通用</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
