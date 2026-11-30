@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.6.0
+// @version      1.7.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -805,6 +805,8 @@
   // src/core/rules/card.ts
   var NORMAL_GOTO = /* @__PURE__ */ new Set(["av", "bv", "cm", "ad", "live"]);
   var BANGUMI_GOTO = /* @__PURE__ */ new Set(["bangumi", "ogv", "cinema", "film"]);
+  var GOTO_BADGE = { cm: "漫画", ad: "广告", live: "直播" };
+  for (const g of BANGUMI_GOTO) GOTO_BADGE[g] = "番剧";
   function parseDuration(s) {
     if (!s) return null;
     const parts = s.trim().split(":").map((x) => parseInt(x, 10));
@@ -845,9 +847,7 @@
       isLive: goto === "live" || !!node.live_info,
       isAd: goto === "ad" || !!node.ad_info || !!node.is_ad,
       tags: Array.isArray(node.tags) ? node.tags.map((t) => String(t?.tag_name ?? t ?? "")).filter(Boolean) : [],
-      isManga: goto === "cm" || !!node.cm_info || !!node.comic_info,
-      isBangumi: BANGUMI_GOTO.has(String(goto).toLowerCase()),
-      isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()) && !BANGUMI_GOTO.has(String(goto).toLowerCase())
+      badgeKind: GOTO_BADGE[String(goto).toLowerCase()] ?? (goto && !NORMAL_GOTO.has(String(goto).toLowerCase()) ? "推广" : "")
     };
   }
 
@@ -880,25 +880,9 @@
   ];
   var CARD_LIKES_SELECTORS = [".cover-stat-like .video-card-cover-stats__value"];
   var CARD_MID_ATTR_SELECTOR = "[data-mid],[data-up-mid],[data-user-id]";
+  var KNOWN_BADGES = /* @__PURE__ */ new Set(["漫画", "番剧", "国创", "动画", "电影", "电视剧", "纪录片", "综艺", "专栏", "课程", "课堂", "活动", "专题", "赛事", "游戏", "会员购", "放映厅", "大会员", "影视", "预约", "推广"]);
   var CARD_MID_ATTRS = ["data-mid", "data-up-mid", "data-user-id"];
   var LIVE_CARD_SELECTOR = '.bili-live-card, [class*="live-card"]';
-  var MANGA_BADGES = /* @__PURE__ */ new Set(["漫画", "哔哩哔哩漫画"]);
-  var BANGUMI_BADGES = /* @__PURE__ */ new Set(["番剧", "国创", "动画", "电影", "电视剧", "纪录片", "综艺"]);
-  var PROMO_BADGES = /* @__PURE__ */ new Set([
-    "专栏",
-    "课程",
-    "课堂",
-    "活动",
-    "专题",
-    "赛事",
-    "游戏",
-    "会员购",
-    "放映厅",
-    "大会员",
-    "影视",
-    "直播",
-    "预约"
-  ]);
   var AD_CARD_SELECTOR = [
     ".bili-video-card__info--ad",
     'a[href*="cm.bilibili.com"]',
@@ -929,9 +913,7 @@
       isLive: false,
       isAd: false,
       tags: [],
-      isManga: false,
-      isPromo: false,
-      isBangumi: false
+      badgeKind: ""
     };
     info.title = pickText(card, CARD_TITLE_SELECTORS);
     info.up = pickText(card, CARD_UP_SELECTORS);
@@ -979,20 +961,13 @@
       info.uid = (html.match(/space\.bilibili\.com\/(\d+)/) || [])[1] || (html.match(/"(?:mid|owner_?id|up_?mid)"\s*:\s*"?(\d{2,})"?/) || [])[1] || "";
     }
     if (detectAd && !info.isLive) {
-      const bottom = card.querySelector('.bili-video-card__info--bottom, [class*="info--bottom"]')?.textContent || "";
-      info.isManga = !!card.querySelector('a[href*="manga.bilibili.com"]') || /更新至|第\s*\d+\s*话|连载中/.test(bottom) || Array.from(card.querySelectorAll("span,div")).some((el) => MANGA_BADGES.has((el.textContent || "").trim()));
-      info.isBangumi = !!card.querySelector('a[href*="bangumi.bilibili.com"], a[href*="/bangumi/"]') || Array.from(card.querySelectorAll("span,div,em,i")).map((el) => (el.textContent || "").trim()).some((tx) => BANGUMI_BADGES.has(tx));
+      info.badgeKind = Array.from(card.querySelectorAll("span,div,em,i")).map((el) => (el.textContent || "").trim()).find((tx) => tx.length > 0 && tx.length <= 4 && KNOWN_BADGES.has(tx)) ?? "";
       info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
       if (!info.isAd) {
         info.isAd = Array.from(card.querySelectorAll("span,div")).some((el) => {
           const tx = (el.textContent || "").trim();
           return tx === "广告" || tx === "赞助" || tx === "推广";
         });
-      }
-      if (!info.isAd && !info.isManga && !info.isBangumi) {
-        const promoBadge = Array.from(card.querySelectorAll("span,div,em,i")).map((el) => (el.textContent || "").trim()).some((tx) => PROMO_BADGES.has(tx));
-        const noVideoLink = !card.querySelector('a[href*="/video/"], a[href*="live.bilibili.com"]');
-        info.isPromo = promoBadge || noVideoLink && !!card.querySelector('a[href*="/read/"], a[href*="/cheese/"], a[href*="/festival/"], a[href*="/blackboard/"]');
       }
     }
     return info;
@@ -1145,9 +1120,7 @@
     },
     hideAd: true,
     hideLive: true,
-    hideManga: true,
-    hidePromo: true,
-    hideBangumi: true,
+    badgeKinds: ["漫画", "番剧", "国创", "动画", "电影", "电视剧", "纪录片", "综艺", "专栏", "课程", "课堂", "活动", "专题", "赛事", "游戏", "会员购", "放映厅", "大会员", "影视", "预约", "推广"],
     fuzzyMatch: true
   };
   function compileRules(set) {
@@ -1184,9 +1157,7 @@
       block: { ...DEFAULT_RULES.block, ...set.block },
       hideAd: set.hideAd !== false,
       hideLive: !!set.hideLive,
-      hideManga: set.hideManga !== false,
-      hidePromo: set.hidePromo !== false,
-      hideBangumi: set.hideBangumi !== false
+      badgeKinds: new Set(set.badgeKinds ?? [])
     };
   }
   function isWhitelisted(info, rules) {
@@ -1200,9 +1171,7 @@
     if (isWhitelisted(info, rules)) return null;
     const b = rules.block;
     if (rules.hideAd && info.isAd) return { reason: "广告卡" };
-    if (rules.hideManga && info.isManga) return { reason: "漫画卡" };
-    if (rules.hidePromo && info.isPromo) return { reason: "推广卡" };
-    if (rules.hideBangumi && info.isBangumi) return { reason: "番剧卡" };
+    if (info.badgeKind && rules.badgeKinds.has(info.badgeKind)) return { reason: `角标:${info.badgeKind}` };
     if (rules.hideLive && info.isLive) return { reason: "直播卡" };
     if (info.tags?.length) {
       for (const tag of info.tags) {
@@ -2326,7 +2295,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.6.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.7.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2537,10 +2506,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         "卡片类型",
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? "on" : ""}" data-act="toggle-rule" data-key="hideAd"></button></div>
-          <div class="zbb-row"><span class="label">漫画推荐卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideManga ? "on" : ""}" data-act="toggle-rule" data-key="hideManga"></button></div>
-          <div class="zbb-row"><span class="label">番剧 / 国创卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideBangumi ? "on" : ""}" data-act="toggle-rule" data-key="hideBangumi"></button></div>
-          <div class="zbb-row"><span class="label">推广位（专栏 / 课程 / 活动…）</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hidePromo ? "on" : ""}" data-act="toggle-rule" data-key="hidePromo"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? "on" : ""}" data-act="toggle-rule" data-key="hideLive"></button></div>
+          <div class="zbb-row" style="border:0"><span class="label">角标卡 ${q("左上角带这些角标的卡片：漫画、番剧、国创、专栏、活动…，点一下开关某一类")}</span></div>
+          <div class="zbb-quick-kinds" style="padding:0 11px 10px">${[...KNOWN_BADGES].map(
+          (name) => `<button class="zbb-kchip${r.badgeKinds.includes(name) ? " on" : ""}" data-act="toggle-badge" data-name="${esc(name)}">${esc(name)}</button>`
+        ).join("")}</div>
          </div>`
       )}
       ${group(
@@ -2706,6 +2676,14 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
         body?.classList.toggle("zbb-hidden");
         el.querySelector(".chev").textContent = body?.classList.contains("zbb-hidden") ? "›" : "⌄";
+        return;
+      }
+      if (act === "toggle-badge") {
+        const name = el.dataset.name ?? "";
+        if (!name) return;
+        const cur = st.settings.rules.badgeKinds;
+        const next = cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name];
+        patchRules({ badgeKinds: next });
         return;
       }
       if (act === "add-partition") {
@@ -3653,7 +3631,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     hot: () => allEntries(),
     onCard: (card) => {
       if (state.settings.enabled && state.rules) {
-        const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.hideManga });
+        const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.badgeKinds.size > 0 });
         info.tags = tagsOf(bvidFromCard(card));
         const hit = matchCard(info, state.rules);
         if (hit) {
