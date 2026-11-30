@@ -20,21 +20,17 @@ export interface CardInfo {
   isAd: boolean;
   /** 视频自带标签；只有联网查过才知道，未查到时为空数组 */
   tags: string[];
-  /** B 站漫画推荐（goto=cm / cm_info）：单独一类，便于单独开关 */
-  isManga: boolean;
-  /**
-   * 其它推广位：专栏、课程、活动专题、番剧/影视推广、游戏推广等，
-   * 凡是 goto 不是普通视频（av/bv）也不属于直播/漫画/广告的，都归到这里。
-   */
-  isPromo: boolean;
-  /** 番剧 / 国创 / 影视卡（goto=bangumi|ogv|cinema|film） */
-  isBangumi: boolean;
+  /** 角标类别名：漫画 / 番剧 / 国创 / 专栏 / 活动…；没有角标则为空串 */
+  badgeKind: string;
 }
 
 /** 普通视频的 goto 值；其它值一律视为推广位（专栏/课程/活动/番剧推广等） */
 // 普通视频只有 av/bv；番剧、国创、影视（bangumi/ogv/cinema）都归到推广位，直播单独有开关
 const NORMAL_GOTO = new Set(['av', 'bv', 'cm', 'ad', 'live']);
 const BANGUMI_GOTO = new Set(['bangumi', 'ogv', 'cinema', 'film']);
+/** goto → 角标类别名（接口没有角标文本，只能按类型映射） */
+const GOTO_BADGE: Record<string, string> = { cm: '漫画', ad: '广告', live: '直播' };
+for (const g of BANGUMI_GOTO) GOTO_BADGE[g] = '番剧';
 
 /** "mm:ss" / "hh:mm:ss" → 秒；解析不了返回 null */export function parseDuration(s: string | null | undefined): number | null {
   if (!s) return null;
@@ -86,8 +82,9 @@ export function normFeedItem(it: unknown): CardInfo | null {
     isLive: goto === 'live' || !!node.live_info,
     isAd: goto === 'ad' || !!node.ad_info || !!node.is_ad,
     tags: Array.isArray(node.tags) ? node.tags.map((t: any) => String(t?.tag_name ?? t ?? '')).filter(Boolean) : [],
-    isManga: goto === 'cm' || !!node.cm_info || !!node.comic_info,
-    isBangumi: BANGUMI_GOTO.has(String(goto).toLowerCase()),
-    isPromo: !!goto && !NORMAL_GOTO.has(String(goto).toLowerCase()) && !BANGUMI_GOTO.has(String(goto).toLowerCase()),
+
+    badgeKind:
+      GOTO_BADGE[String(goto).toLowerCase()] ??
+      (goto && !NORMAL_GOTO.has(String(goto).toLowerCase()) ? '推广' : ''),
   };
 }
