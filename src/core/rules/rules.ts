@@ -63,7 +63,7 @@ export const DEFAULT_RULES: RuleSet = {
     maxDuration: 0,
   },
   hideAd: true,
-  hideLive: false,
+  hideLive: true,
   hideManga: true,
   hidePromo: true,
   fuzzyMatch: true,
