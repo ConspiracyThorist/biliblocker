@@ -16,8 +16,8 @@ const banner = `// ==UserScript==
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
 // @version      ${VERSION}
-// @description  把知乎热榜和你自己的规则当过滤字典，在推荐流里按标题 / UP / 分区 / 数值判定，命中就在渲染前摘掉；另带评论区过滤与广告、漫画、推广位屏蔽
-// @description:en Use Zhihu's hot list and your own rules as a filter for the Bilibili feed — matched cards are removed before render, plus comment filtering and ad / comic / promo card blocking
+// @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
+// @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
 // @homepageURL  https://github.com/ConspiracyThorist/biliblocker
 // @supportURL   https://github.com/ConspiracyThorist/biliblocker/issues
