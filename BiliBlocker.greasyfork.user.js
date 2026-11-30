@@ -2,14 +2,14 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.0
+// @version      0.6.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
 // @homepageURL  https://github.com/ConspiracyThorist/biliblocker
 // @supportURL   https://github.com/ConspiracyThorist/biliblocker/issues
 // @icon         https://fastly.jsdelivr.net/gh/ConspiracyThorist/zhihu-bili-blocker@main/assets/icons/icon128.png
-// @match        https://www.bilibili.com/*
+// @match        *://*.bilibili.com/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
@@ -880,6 +880,30 @@
   ];
   var CARD_LIKES_SELECTORS = [".cover-stat-like .video-card-cover-stats__value"];
   var CARD_MID_ATTR_SELECTOR = "[data-mid],[data-up-mid],[data-user-id]";
+  var HREF_BADGE = [
+    [/live\.bilibili\.com/, "直播"],
+    [/bangumi\.bilibili\.com|\/bangumi\//, "番剧"],
+    [/cm\.bilibili\.com/, "广告"],
+    [/\/read\//, "专栏"],
+    [/\/cheese\/|\/blackboard\//, "课程"],
+    [/\/festival\//, "活动"],
+    [/mall\.bilibili\.com|item\.bilibili\.com/, "会员购"],
+    [/\/game\//, "游戏"],
+    [/manga\.bilibili\.com/, "漫画"]
+  ];
+  function detectBadgeKind(card) {
+    const text = Array.from(card.querySelectorAll("span,div,em,i,b")).map((el) => (el.textContent || "").trim()).find((tx) => tx.length > 0 && tx.length <= 4 && KNOWN_BADGES.has(tx));
+    if (text) return text;
+    const alt = Array.from(card.querySelectorAll("img[alt], img[title]")).map((el) => (el.getAttribute("alt") || el.getAttribute("title") || "").trim()).find((tx) => tx.length > 0 && tx.length <= 6 && KNOWN_BADGES.has(tx));
+    if (alt) return alt;
+    for (const a of Array.from(card.querySelectorAll("a[href]"))) {
+      const href = a.getAttribute("href") || "";
+      for (const [re, kind] of HREF_BADGE) {
+        if (re.test(href)) return kind;
+      }
+    }
+    return "";
+  }
   var KNOWN_BADGES = /* @__PURE__ */ new Set(["漫画", "番剧", "国创", "动画", "电影", "电视剧", "纪录片", "综艺", "专栏", "课程", "课堂", "活动", "专题", "赛事", "游戏", "会员购", "放映厅", "大会员", "影视", "预约", "推广"]);
   var CARD_MID_ATTRS = ["data-mid", "data-up-mid", "data-user-id"];
   var LIVE_CARD_SELECTOR = '.bili-live-card, [class*="live-card"]';
@@ -961,7 +985,7 @@
       info.uid = (html.match(/space\.bilibili\.com\/(\d+)/) || [])[1] || (html.match(/"(?:mid|owner_?id|up_?mid)"\s*:\s*"?(\d{2,})"?/) || [])[1] || "";
     }
     if (detectAd && !info.isLive) {
-      info.badgeKind = Array.from(card.querySelectorAll("span,div,em,i")).map((el) => (el.textContent || "").trim()).find((tx) => tx.length > 0 && tx.length <= 4 && KNOWN_BADGES.has(tx)) ?? "";
+      info.badgeKind = detectBadgeKind(card);
       info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
       if (!info.isAd) {
         info.isAd = Array.from(card.querySelectorAll("span,div")).some((el) => {
@@ -2295,7 +2319,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.1</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";

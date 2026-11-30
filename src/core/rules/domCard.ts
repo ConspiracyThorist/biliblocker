@@ -40,7 +40,49 @@ export const CARD_VIEWS_SELECTORS = [
 export const CARD_LIKES_SELECTORS = ['.cover-stat-like .video-card-cover-stats__value'];
 
 export const CARD_MID_ATTR_SELECTOR = '[data-mid],[data-up-mid],[data-user-id]';
-/** 已知角标名：面板可选，DOM 里按这个名单认 */
+/**
+ * 认角标卡。
+ *
+ * 只看文本不够：B 站不少角标是图片、纯 CSS 或只有 class 提示，没有可读文字。
+ * 所以按「文字 → 链接 → 类名」三级判断，尽量把「有角标但没文字」的卡也认出来。
+ */
+export const HREF_BADGE: Array<[RegExp, string]> = [
+  [/live\.bilibili\.com/, '直播'],
+  [/bangumi\.bilibili\.com|\/bangumi\//, '番剧'],
+  [/cm\.bilibili\.com/, '广告'],
+  [/\/read\//, '专栏'],
+  [/\/cheese\/|\/blackboard\//, '课程'],
+  [/\/festival\//, '活动'],
+  [/mall\.bilibili\.com|item\.bilibili\.com/, '会员购'],
+  [/\/game\//, '游戏'],
+  [/manga\.bilibili\.com/, '漫画'],
+];
+
+export function detectBadgeKind(card: Element): string {
+  // 1) 有可读文字的角标
+  const text = Array.from(card.querySelectorAll('span,div,em,i,b'))
+    .map((el) => (el.textContent || '').trim())
+    .find((tx) => tx.length > 0 && tx.length <= 4 && KNOWN_BADGES.has(tx));
+  if (text) return text;
+
+  // 2) 图片角标：读 alt / title
+  const alt = Array.from(card.querySelectorAll('img[alt], img[title]'))
+    .map((el) => (el.getAttribute('alt') || el.getAttribute('title') || '').trim())
+    .find((tx) => tx.length > 0 && tx.length <= 6 && KNOWN_BADGES.has(tx));
+  if (alt) return alt;
+
+  // 3) 看链接落到哪个站：番剧 / 直播 / 专栏 / 课程…
+  for (const a of Array.from(card.querySelectorAll('a[href]'))) {
+    const href = a.getAttribute('href') || '';
+    for (const [re, kind] of HREF_BADGE) {
+      if (re.test(href)) return kind;
+    }
+  }
+
+  return '';
+}
+
+
 export const KNOWN_BADGES = new Set(['漫画', '番剧', '国创', '动画', '电影', '电视剧', '纪录片', '综艺', '专栏', '课程', '课堂', '活动', '专题', '赛事', '游戏', '会员购', '放映厅', '大会员', '影视', '预约', '推广']);
 
 export const CARD_MID_ATTRS = ['data-mid', 'data-up-mid', 'data-user-id'];
@@ -152,13 +194,9 @@ export function extractCardInfo(
       '';
   }
 
-  // 广告判定要遍历全卡节点，最贵，放在最后；未开启「广告卡 / 漫画卡」时整段跳过
+  // 广告判定要遍历全卡节点，最贵，放在最后；未开启「广告卡 / 角标卡」时整段跳过
   if (detectAd && !info.isLive) {
-    // 角标卡：从封面附近的短文本里认；接口侧的类别（cm/bangumi/ogv…）由 card.ts 映射成同类名字
-    info.badgeKind =
-      Array.from(card.querySelectorAll('span,div,em,i'))
-        .map((el) => (el.textContent || '').trim())
-        .find((tx) => tx.length > 0 && tx.length <= 4 && KNOWN_BADGES.has(tx)) ?? '';
+    info.badgeKind = detectBadgeKind(card);
 
     info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
     if (!info.isAd) {

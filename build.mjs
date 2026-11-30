@@ -9,7 +9,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, 'dist');
 const extDir = join(dist, 'extension');
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 
 const banner = `// ==UserScript==
 // @name         BiliBlocker — B站推荐流屏蔽器
@@ -22,7 +22,7 @@ const banner = `// ==UserScript==
 // @homepageURL  https://github.com/ConspiracyThorist/biliblocker
 // @supportURL   https://github.com/ConspiracyThorist/biliblocker/issues
 // @icon         https://fastly.jsdelivr.net/gh/ConspiracyThorist/zhihu-bili-blocker@main/assets/icons/icon128.png
-// @match        https://www.bilibili.com/*
+// @match        *://*.bilibili.com/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
