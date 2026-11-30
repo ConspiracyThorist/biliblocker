@@ -21,7 +21,7 @@ export interface CardActionsOptions {
   /** 从卡片里取 bvid，取不到就返回空串（标签查询就没有） */
   bvidOf: (card: Element) => string;
   onBlockUp: (owner: UpOwner) => void;
-  onAddKeyword: (word: string) => void;
+  onAddTag: (word: string) => void;
   fetchTags: (bvid: string) => Promise<string[]>;
   /** 悬停多久才弹出来，默认 120ms；太快会误触 */
   delay?: number;
@@ -164,7 +164,7 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
           chip.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            opts.onAddKeyword(word);
+            opts.onAddTag(word);
             chip.remove();
           });
           tags.append(chip);
