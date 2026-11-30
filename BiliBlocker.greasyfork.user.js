@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      1.1.0
+// @version      1.2.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -580,7 +580,8 @@ a:hover > [data-zbb-up],
       views: stat.view != null ? stat.view : stat.play != null ? stat.play : node.play != null ? node.play : null,
       likes: stat.like != null ? stat.like : null,
       isLive: goto === "live" || !!node.live_info,
-      isAd: goto === "ad" || goto === "cm" || !!node.ad_info || !!node.is_ad
+      isAd: goto === "ad" || !!node.ad_info || !!node.is_ad,
+      isManga: goto === "cm" || !!node.cm_info || !!node.comic_info
     };
   }
 
@@ -643,7 +644,8 @@ a:hover > [data-zbb-up],
       views: null,
       likes: null,
       isLive: false,
-      isAd: false
+      isAd: false,
+      isManga: false
     };
     info.title = pickText(card, CARD_TITLE_SELECTORS);
     info.up = pickText(card, CARD_UP_SELECTORS);
@@ -691,6 +693,8 @@ a:hover > [data-zbb-up],
       info.uid = (html.match(/space\.bilibili\.com\/(\d+)/) || [])[1] || (html.match(/"(?:mid|owner_?id|up_?mid)"\s*:\s*"?(\d{2,})"?/) || [])[1] || "";
     }
     if (detectAd && !info.isLive) {
+      const bottom = card.querySelector('.bili-video-card__info--bottom, [class*="info--bottom"]')?.textContent || "";
+      info.isManga = !!card.querySelector('a[href*="manga.bilibili.com"]') || /更新至|第\s*\d+\s*话|连载中/.test(bottom) || Array.from(card.querySelectorAll("span,div")).some((el) => (el.textContent || "").trim() === "漫画");
       info.isAd = !!card.querySelector(AD_CARD_SELECTOR);
       if (!info.isAd) {
         info.isAd = Array.from(card.querySelectorAll("span,div")).some((el) => {
@@ -848,6 +852,7 @@ a:hover > [data-zbb-up],
     },
     hideAd: true,
     hideLive: false,
+    hideManga: true,
     fuzzyMatch: true
   };
   function compileRules(set) {
@@ -882,7 +887,8 @@ a:hover > [data-zbb-up],
       allowUids,
       block: { ...DEFAULT_RULES.block, ...set.block },
       hideAd: set.hideAd !== false,
-      hideLive: !!set.hideLive
+      hideLive: !!set.hideLive,
+      hideManga: set.hideManga !== false
     };
   }
   function isWhitelisted(info, rules) {
@@ -896,6 +902,7 @@ a:hover > [data-zbb-up],
     if (isWhitelisted(info, rules)) return null;
     const b = rules.block;
     if (rules.hideAd && info.isAd) return { reason: "广告卡" };
+    if (rules.hideManga && info.isManga) return { reason: "漫画卡" };
     if (rules.hideLive && info.isLive) return { reason: "直播卡" };
     if (info.views != null) {
       if (b.minViews > 0 && info.views < b.minViews * 1e4) return { reason: `播放<${b.minViews}万` };
@@ -2016,7 +2023,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.1.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v1.2.0</span><span class="zbb-spacer"></span><span>网络层 + DOM 兜底</span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2217,6 +2224,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         "卡片类型",
         `<div class="zbb-gbody block" style="padding:0">
           <div class="zbb-row"><span class="label">广告 / 推广卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideAd ? "on" : ""}" data-act="toggle-rule" data-key="hideAd"></button></div>
+          <div class="zbb-row"><span class="label">漫画推荐卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideManga ? "on" : ""}" data-act="toggle-rule" data-key="hideManga"></button></div>
           <div class="zbb-row"><span class="label">信息流直播卡</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.hideLive ? "on" : ""}" data-act="toggle-rule" data-key="hideLive"></button></div>
          </div>`
       )}
@@ -3320,7 +3328,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     hot: () => allEntries(),
     onCard: (card) => {
       if (state.settings.enabled && state.rules) {
-        const info = extractCardInfo(card, { detectAd: state.rules.hideAd });
+        const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.hideManga });
         const hit = matchCard(info, state.rules);
         if (hit) {
           addRecord({
