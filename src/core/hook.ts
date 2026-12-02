@@ -37,6 +37,12 @@ function pruneOptions(state: HookState, onHit: (title: string, result: MatchResu
 }
 
 /** 从 feed 卡片里取 UP 的 mid：B 站的字段是 owner.mid，个别接口放在顶层 */
+/** 调试计数器：只写 window.__zbbDebug，页面关闭即消失 */
+function pokeDebug(key: string): void {
+  const dbg = (globalThis as { __zbbDebug?: Record<string, number> }).__zbbDebug;
+  if (dbg && typeof dbg[key] === 'number') dbg[key] += 1;
+}
+
 function ownerMid(item: unknown): number {
   const node = item as { owner?: { mid?: unknown }; mid?: unknown } | null;
   const mid = Number(node?.owner?.mid ?? node?.mid);
@@ -88,6 +94,7 @@ function patchFetch(
       url = '';
     }
     if (!url || !isFeed(url)) return pending;
+    pokeDebug('feedSeen');
 
     return pending
       .then(async (res) => {

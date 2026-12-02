@@ -16,10 +16,15 @@ export interface PruneHooks {
 /** B 站 feed 卡片一定带的字段，用来避免误剪评论区之类的无关数组 */
 const CARD_KEYS = ['bvid', 'aid', 'goto', 'cid'];
 
+/** 没有标题、但类型明确的卡片（广告 / 直播 / 番剧 / 漫画）：同样算卡，好让规则层按类型剪掉 */
+const TYPED_GOTO = new Set(['ad', 'live', 'cm', 'bangumi', 'ogv', 'cinema', 'film']);
+
 function looksLikeCard(el: unknown): el is { title: string } {
   if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
   const obj = el as Record<string, unknown>;
-  if (typeof obj.title !== 'string' || obj.title.trim() === '') return false;
+  const hasTitle = typeof obj.title === 'string' && obj.title.trim() !== '';
+  const typed = typeof obj.goto === 'string' && TYPED_GOTO.has(obj.goto.toLowerCase());
+  if (!hasTitle && !typed) return false;
   return CARD_KEYS.some((k) => k in obj);
 }
 
@@ -47,12 +52,17 @@ export function pruneFeed(root: unknown, hooks: PruneHooks): number {
           }
           const byRule = hooks.matchItem?.(el);
           if (byRule?.hit) {
-            hooks.onHit((el as { title: string }).title, byRule);
+            hooks.onHit(typeof el.title === 'string' ? el.title : '', byRule);
             node.splice(i, 1);
             removed += 1;
             continue;
           }
-          const result = hooks.match(el.title);
+          const title = typeof el.title === 'string' ? el.title : '';
+          if (!title) {
+            walk(el, depth + 1);
+            continue;
+          }
+          const result = hooks.match(title);
           if (result.hit) {
             hooks.onHit(el.title, result);
             node.splice(i, 1);

@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.6
+// @version      0.6.7
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -1272,10 +1272,13 @@
 
   // src/core/pruner.ts
   var CARD_KEYS = ["bvid", "aid", "goto", "cid"];
+  var TYPED_GOTO = /* @__PURE__ */ new Set(["ad", "live", "cm", "bangumi", "ogv", "cinema", "film"]);
   function looksLikeCard(el) {
     if (!el || typeof el !== "object" || Array.isArray(el)) return false;
     const obj = el;
-    if (typeof obj.title !== "string" || obj.title.trim() === "") return false;
+    const hasTitle = typeof obj.title === "string" && obj.title.trim() !== "";
+    const typed = typeof obj.goto === "string" && TYPED_GOTO.has(obj.goto.toLowerCase());
+    if (!hasTitle && !typed) return false;
     return CARD_KEYS.some((k) => k in obj);
   }
   function pruneFeed(root, hooks) {
@@ -1294,12 +1297,17 @@
             }
             const byRule = hooks.matchItem?.(el);
             if (byRule?.hit) {
-              hooks.onHit(el.title, byRule);
+              hooks.onHit(typeof el.title === "string" ? el.title : "", byRule);
               node.splice(i, 1);
               removed += 1;
               continue;
             }
-            const result = hooks.match(el.title);
+            const title = typeof el.title === "string" ? el.title : "";
+            if (!title) {
+              walk(el, depth + 1);
+              continue;
+            }
+            const result = hooks.match(title);
             if (result.hit) {
               hooks.onHit(el.title, result);
               node.splice(i, 1);
@@ -1353,6 +1361,10 @@
       matchItem: state2.rules ? (item) => ruleHit(item, state2.rules) : void 0
     };
   }
+  function pokeDebug(key) {
+    const dbg = globalThis.__zbbDebug;
+    if (dbg && typeof dbg[key] === "number") dbg[key] += 1;
+  }
   function ownerMid(item) {
     const node = item;
     const mid = Number(node?.owner?.mid ?? node?.mid);
@@ -1379,6 +1391,7 @@
         url = "";
       }
       if (!url || !isFeed(url)) return pending;
+      pokeDebug("feedSeen");
       return pending.then(async (res) => {
         if (!res || !res.ok) return res;
         try {
@@ -2343,7 +2356,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.6</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.7</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";

@@ -200,6 +200,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes[KEYS.hot]) {
     rebuild(entriesOf(changes[KEYS.hot].newValue));
+    // 题库变了要把已经判过的卡片重新过一遍，否则新入库的标题对旧卡片不生效
+    unhideAll();
+    scanner?.rescan();
     postState();
   }
   if (changes[KEYS.records]) {
@@ -207,6 +210,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes[KEYS.ups]) {
     ups = (changes[KEYS.ups].newValue as { entries?: UpEntry[] } | null)?.entries ?? [];
+    unhideAll();
+    scanner?.rescan();
     postState();
   }
 });
