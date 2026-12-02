@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.7.0
+// @version      0.7.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -741,45 +741,79 @@
 
   // src/core/tags.ts
   var ENDPOINT = "https://api.bilibili.com/x/tag/archive/tags?bvid=";
+  var COOLDOWN_MS = 3e4;
   var cache = /* @__PURE__ */ new Map();
+  var inflight = /* @__PURE__ */ new Map();
+  var cooldown = /* @__PURE__ */ new Map();
   async function request(bvid) {
-    const res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
-      credentials: "omit",
-      signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5e3) : void 0
-    });
-    if (!res.ok) return [];
-    const json = await res.json();
-    if (json.code !== 0 || !Array.isArray(json.data)) return [];
-    return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, 12);
+    try {
+      const res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
+        credentials: "omit",
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5e3) : void 0
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (json.code !== 0 || !Array.isArray(json.data)) return null;
+      return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, 12);
+    } catch {
+      return null;
+    }
   }
   function fetchVideoTags(bvid) {
     if (!bvid) return Promise.resolve([]);
     const hit = cache.get(bvid);
-    if (hit) return hit;
-    const task = request(bvid).catch(() => []);
-    cache.set(bvid, task);
+    if (hit) return Promise.resolve(hit);
+    const until = cooldown.get(bvid);
+    if (until !== void 0) {
+      if (Date.now() < until) return Promise.resolve([]);
+      cooldown.delete(bvid);
+    }
+    const running = inflight.get(bvid);
+    if (running) return running;
+    const task = request(bvid).then((tags) => {
+      if (tags) {
+        cache.set(bvid, tags);
+        return tags;
+      }
+      cooldown.set(bvid, Date.now() + COOLDOWN_MS);
+      return [];
+    }).finally(() => {
+      inflight.delete(bvid);
+    });
+    inflight.set(bvid, task);
     return task;
   }
 
   // src/core/tagPrefetch.ts
+  var MAX_ATTEMPTS = 2;
   function prefetchTags(opts) {
     const doc = opts.doc ?? document;
     const win2 = doc.defaultView;
-    const limit = opts.limit ?? 40;
+    const limit = opts.limit ?? 60;
     const concurrency = opts.concurrency ?? 3;
     const gapMs = opts.gapMs ?? 120;
-    const seen = /* @__PURE__ */ new Set();
+    const done = /* @__PURE__ */ new Set();
+    const attempts = /* @__PURE__ */ new Map();
     const queue = [];
     let active = 0;
     let started = false;
     let stopped = false;
+    const shouldRun = () => !stopped && (opts.enabled ? opts.enabled() : true);
     const pump = () => {
-      if (stopped) return;
+      if (!shouldRun()) return;
       while (active < concurrency && queue.length) {
         const bvid = queue.shift();
         active += 1;
         opts.fetchTags(bvid).then((tags) => {
-          if (!stopped) opts.onTags(bvid, tags);
+          if (stopped) return;
+          if (tags.length > 0) {
+            done.add(bvid);
+            opts.onTags(bvid, tags);
+            return;
+          }
+          const n = (attempts.get(bvid) ?? 0) + 1;
+          attempts.set(bvid, n);
+          if (n < MAX_ATTEMPTS) queue.push(bvid);
         }).catch(() => void 0).finally(() => {
           setTimeout(() => {
             active -= 1;
@@ -789,21 +823,20 @@
       }
     };
     const enqueue = (bvid) => {
-      if (stopped || !bvid || seen.has(bvid) || seen.size >= limit) return;
-      seen.add(bvid);
+      if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
+      if (done.size >= limit) return;
       queue.push(bvid);
       pump();
     };
     let observer = null;
-    const start = () => {
-      if (started || stopped || !doc.documentElement) return;
-      started = true;
-      const scan = () => {
-        const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
-        if (!win2 || typeof win2.IntersectionObserver !== "function") {
-          for (const card of cards) enqueue(opts.bvidOf(card));
-          return;
-        }
+    const scan = () => {
+      if (!shouldRun() || !doc.documentElement) return;
+      const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
+      if (!win2 || typeof win2.IntersectionObserver !== "function") {
+        for (const card of cards) enqueue(opts.bvidOf(card));
+        return;
+      }
+      if (!observer) {
         observer = new win2.IntersectionObserver(
           (entries) => {
             for (const entry of entries) {
@@ -814,26 +847,42 @@
           },
           { rootMargin: "200px" }
         );
-        for (const card of cards) observer.observe(card);
-      };
-      scan();
-      const timer = setInterval(() => {
-        if (stopped) return;
-        const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
-        if (observer) for (const card of cards) observer.observe(card);
-        else for (const card of cards) enqueue(opts.bvidOf(card));
+      }
+      for (const card of cards) observer.observe(card);
+    };
+    let loop = false;
+    const ensureLoop = () => {
+      if (loop || stopped) return;
+      loop = true;
+      setInterval(() => {
+        if (stopped || doc.hidden) return;
+        scan();
       }, 2e3);
-      setTimeout(() => clearInterval(timer), 3e4);
+    };
+    const start = () => {
+      if (started || stopped || !doc.documentElement) return;
+      started = true;
+      scan();
+      ensureLoop();
+    };
+    const refresh = () => {
+      if (stopped) return;
+      scan();
+      ensureLoop();
+    };
+    const scheduleStart = () => {
+      const idle = win2?.requestIdleCallback;
+      if (idle) idle(start, { timeout: 2500 });
+      setTimeout(start, 2e3);
     };
     if (doc.readyState === "complete") {
-      win2.requestIdleCallback?.(start) ?? setTimeout(start, 1500);
+      scheduleStart();
     } else {
-      win2?.addEventListener?.("load", () => {
-        win2.requestIdleCallback?.(start) ?? setTimeout(start, 1500);
-      });
+      win2?.addEventListener?.("load", scheduleStart);
     }
     return {
       start,
+      refresh,
       stop: () => {
         stopped = true;
         observer?.disconnect();
@@ -2421,7 +2470,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.7.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.7.1</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -3826,15 +3875,19 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     saveSettings({ rules: next });
     rebuild();
     tagRuntime.reapplyAll((tags) => tags.includes(w));
+    tagPrefetch?.refresh();
     unhideAll();
     scanner?.rescan();
     widget?.refresh();
   }
-  prefetchTags({
+  var tagPrefetch = null;
+  tagPrefetch = prefetchTags({
     cardSelector: ".bili-video-card, .feed-card",
     bvidOf: bvidFromCard,
     fetchTags: fetchVideoTags,
-    onTags: (bvid, tags) => tagRuntime.apply(bvid, tags)
+    onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
+    // 没配标签规则就一次都不查，省掉无用请求
+    enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0
   });
   var cardActions = installCardActions({
     cardSelector: ".bili-video-card, .feed-card",

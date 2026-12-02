@@ -436,16 +436,20 @@ function addTag(word: string): void {
   saveSettings({ rules: next });
   rebuild();
   tagRuntime.reapplyAll((tags) => tags.includes(w));
+  tagPrefetch?.refresh();
   unhideAll();
   scanner?.rescan();
   widget?.refresh();
 }
 
-prefetchTags({
+let tagPrefetch: ReturnType<typeof prefetchTags> | null = null;
+tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
   fetchTags: fetchVideoTags,
   onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
+  // 没配标签规则就一次都不查，省掉无用请求
+  enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0,
 });
 
 const cardActions = installCardActions({

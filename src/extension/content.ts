@@ -39,6 +39,7 @@ let commentRules: CompiledComments = compileComments(DEFAULT_COMMENT_RULES);
 let commentFilter: CommentFilterHandle | null = null;
 /** 扫描器；storage 监听可能先于它注册完成，所以允许暂时为空 */
 let scanner: ReturnType<typeof startScanner> | null = null;
+let tagPrefetch: ReturnType<typeof prefetchTags> | null = null;
 let records: HitRecord[] = [];
 let statsTotal = 0;
 let sessionHits = 0;
@@ -97,6 +98,8 @@ function rebuild(entries: PoolEntry[]): void {
   pool = preparePool(freshTitles, staleTitles);
   rules = compileRulesCached(settings.rules ?? DEFAULT_SETTINGS.rules);
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
+  // 标签规则可能刚被加上：让预取重新扫一遍当前卡片
+  tagPrefetch?.refresh();
   // 题库/规则就绪后立刻补扫一次：否则首屏那批卡片要等 2 秒的定时补扫
   scanner?.scan();
 }
@@ -127,9 +130,8 @@ function postState(): void {
 }
 
 function pushRecord(record: HitRecord): void {
-  const dup = records.some(
-    (r) => r.biliTitle === record.biliTitle && r.zhihuTitle === record.zhihuTitle,
-  );
+  // 同一视频只记一次：网络层与 DOM 层可能各报一次（一层有对应题目、一层没有）
+  const dup = records.some((r) => r.biliTitle === record.biliTitle);
   if (!dup) {
     records.unshift(record);
     if (records.length > RECORD_LIMIT) records = records.slice(0, RECORD_LIMIT);
@@ -154,6 +156,8 @@ function applySettings(next: Partial<Settings>): void {
   // 否则用户看到的就是「删了还在」（Greasyfork 反馈里被点名的问题）。
   rules = compileRulesCached(settings.rules ?? DEFAULT_SETTINGS.rules);
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
+  // 标签规则可能刚被加上：让预取重新扫一遍当前卡片
+  tagPrefetch?.refresh();
   unhideAll();
   scanner?.rescan();
   commentFilter?.rescan();
@@ -310,6 +314,7 @@ function addTag(word: string): void {
   if (next === current) return;
   applySettings({ rules: next });
   tagRuntime.reapplyAll((tags) => tags.includes(w));
+  tagPrefetch?.refresh();
   try {
     chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules: next } });
   } catch {
@@ -341,11 +346,13 @@ cardActions = installCardActions({
 });
 
 // 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 40 次
-prefetchTags({
+tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
   fetchTags: fetchVideoTags,
   onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
+  // 没配标签规则就一次都不查，省掉无用请求
+  enabled: () => (settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0,
 });
 
 // 评论区过滤：必须在 document-start 装（评论组件是 Web Component，
