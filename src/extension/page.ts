@@ -36,6 +36,23 @@ const timeout = window.setTimeout(settle, 2000);
 const debug = { total: 0, sourceMismatch: 0, sourceNull: 0, badNs: 0, accepted: 0, hotLen: 0, feedSeen: 0, settled: 0 };
 (window as unknown as Record<string, unknown>).__zbbDebug = debug;
 
+/**
+ * 真正收到 content 的 state（且题库已就绪）才 resolve。
+ * 与 settle 的区别：settle 有 2 秒超时兜底，而这里只等实际状态，
+ * 供自动化测试在发 feed 请求前做确定性等待，不靠猜时间。
+ */
+let resolveStateReady: (() => void) | undefined;
+const stateReady = new Promise<void>((resolve) => {
+  resolveStateReady = resolve;
+});
+(window as unknown as Record<string, unknown>).__zbbStateReady = stateReady;
+let stateReadyDone = false;
+function markStateReady(): void {
+  if (stateReadyDone) return;
+  stateReadyDone = true;
+  resolveStateReady?.();
+}
+
 window.addEventListener('message', (event: MessageEvent) => {
   debug.total += 1;
   if (event.source === null) debug.sourceNull += 1;
@@ -62,6 +79,7 @@ window.addEventListener('message', (event: MessageEvent) => {
   // 规则同理：正则不能跨世界传，只传配置、这边编译
   state.rules = compileRulesCached(state.settings.rules ?? DEFAULT_SETTINGS.rules);
   debug.hotLen = state.hot.length;
+  if (state.hot.length > 0) markStateReady();
 
   // content 明确说「已读完 storage」就算就绪：哪怕题库是空的，
   // 也不该让首屏 feed 白白等超时（那会拖慢预览图加载）。
