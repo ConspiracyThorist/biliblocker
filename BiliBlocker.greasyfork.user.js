@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.6.7
+// @version      0.7.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -135,16 +135,28 @@
   function clamp(n, lo, hi) {
     return Math.min(hi, Math.max(lo, n));
   }
+  var TITLE_CACHE = /* @__PURE__ */ new Map();
+  var TITLE_CACHE_MAX = 2e4;
+  function prepareTitle(raw) {
+    const hit = TITLE_CACHE.get(raw);
+    if (hit) return hit;
+    const norm = normalize(raw);
+    if (!norm) return null;
+    const grams = hashBigrams(norm);
+    const prepared = { norm, hashes: grams.hashes, gramTotal: grams.total };
+    if (TITLE_CACHE.size >= TITLE_CACHE_MAX) TITLE_CACHE.clear();
+    TITLE_CACHE.set(raw, prepared);
+    return prepared;
+  }
   function prepareHot(titles) {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     for (const raw of titles) {
       if (typeof raw !== "string") continue;
-      const norm = normalize(raw);
-      if (!norm || seen.has(norm)) continue;
-      seen.add(norm);
-      const grams = hashBigrams(norm);
-      out.push({ raw, norm, hashes: grams.hashes, gramTotal: grams.total });
+      const prepared = prepareTitle(raw);
+      if (!prepared || seen.has(prepared.norm)) continue;
+      seen.add(prepared.norm);
+      out.push({ raw, norm: prepared.norm, hashes: prepared.hashes, gramTotal: prepared.gramTotal });
     }
     return out;
   }
@@ -473,8 +485,11 @@
       if (pending.size) schedule();
     });
     observer.observe(root, { childList: true, subtree: true });
+    let ticks = 0;
     const interval = window.setInterval(() => {
       if (document.hidden) return;
+      ticks += 1;
+      if (ticks > 8 && ticks % 2 === 1) return;
       scan();
     }, 2e3);
     window.setTimeout(() => window.clearInterval(interval), 6e4);
@@ -1262,12 +1277,59 @@
   }
   var cacheKey = "";
   var cacheValue = null;
+  var BY_REF = /* @__PURE__ */ new WeakMap();
   function compileRulesCached(set) {
+    const byRef = BY_REF.get(set);
+    if (byRef) return byRef;
     const key = JSON.stringify(set);
     if (cacheValue && key === cacheKey) return cacheValue;
     cacheKey = key;
     cacheValue = compileRules(set);
+    BY_REF.set(set, cacheValue);
     return cacheValue;
+  }
+
+  // src/core/tagRuntime.ts
+  var DEFAULT_SELECTOR = ".bili-video-card, .feed-card";
+  function createTagRuntime(opts) {
+    const doc = opts.doc ?? document;
+    const selector = opts.cardSelector ?? DEFAULT_SELECTOR;
+    const cache2 = /* @__PURE__ */ new Map();
+    const hide = opts.hide ?? hideCard;
+    const cardsFor = (bvid) => Array.from(doc.querySelectorAll(`a[href*="${bvid}"]`)).map((a) => a.closest(selector)).filter((el) => !!el);
+    const judge = (bvid, tags) => {
+      const rules = opts.getRules();
+      if (!tags.length || !rules) return;
+      for (const card of cardsFor(bvid)) {
+        if (card.getAttribute("data-zbb") === "1") continue;
+        const info = extractCardInfo(card, { detectAd: false });
+        info.tags = tags;
+        const hit = matchCard(info, rules);
+        if (!hit) continue;
+        opts.record(info.title || extractTitle(card), hit.reason);
+        hide(card);
+      }
+    };
+    return {
+      tagsOf: (bvid) => bvid ? cache2.get(bvid) ?? [] : [],
+      remember: (bvid, tags) => {
+        if (bvid) cache2.set(bvid, tags);
+      },
+      apply: (bvid, tags) => {
+        if (!bvid) return;
+        cache2.set(bvid, tags);
+        judge(bvid, tags);
+      },
+      reapplyAll: (matched) => {
+        for (const [bvid, tags] of cache2) if (matched(tags)) judge(bvid, tags);
+      },
+      size: () => cache2.size
+    };
+  }
+  function withTagRule(rules, word) {
+    const w = word.trim();
+    if (!w || rules.tags.includes(w)) return rules;
+    return { ...rules, tags: [...rules.tags, w] };
   }
 
   // src/core/pruner.ts
@@ -2113,77 +2175,8 @@
     );
   }
 
-  // src/core/rules/quickadd.ts
-  var KIND_LABEL = {
-    keyword: "标题关键词",
-    up: "UP 主名",
-    uid: "UID",
-    bv: "BV 号",
-    regex: "正则",
-    partition: "分区",
-    allow: "白名单",
-    tags: "标签"
-  };
-  function kindLabel(kind) {
-    return KIND_LABEL[kind];
-  }
-  var AUTO_HINT = "自动判断：/…/ 当正则；BV 号当单视频；5 位以上纯数字当 UID；其余当标题关键词。写 up: / title: / part: 可限定匹配字段。";
-  function isRegexLiteral(text) {
-    if (text.length < 3 || text[0] !== "/") return false;
-    for (let i = text.length - 1; i > 0; i -= 1) {
-      if (text[i] !== "/") continue;
-      let slashes = 0;
-      for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) slashes += 1;
-      if (slashes % 2 === 1) continue;
-      if (!/^[dgimsuvy]*$/.test(text.slice(i + 1))) continue;
-      return i > 1;
-    }
-    return false;
-  }
-  function asRegexLiteral(body) {
-    return body.startsWith("/") && isRegexLiteral(body) ? body : `/${body.replace(/\//g, "\\/")}/`;
-  }
-  function looksLikeBv(text) {
-    return /^BV[0-9A-Za-z]{6,}$/i.test(text);
-  }
-  var SCOPED = /^(title|up|part(?:ition)?)\s*[:：]\s*(\S[\s\S]*)$/i;
-  function parseQuickLine(raw, kind = "auto") {
-    const text = raw.trim();
-    if (!text) return null;
-    if (SCOPED.test(text)) return { target: "keyword", value: text };
-    const prefixed = text.match(/^(uid|bv|allow|re(?:gex)?)\s*[:：]\s*(.+)$/i);
-    if (prefixed) {
-      const token = prefixed[1].toLowerCase();
-      const value = prefixed[2].trim();
-      if (token === "uid") return { target: "uid", value };
-      if (token === "bv") return { target: "bv", value };
-      if (token === "allow") return { target: "allow", value };
-      return { target: "keyword", value: asRegexLiteral(value) };
-    }
-    if (kind !== "auto") {
-      if (kind === "regex") return { target: "keyword", value: isRegexLiteral(text) ? text : asRegexLiteral(text) };
-      return { target: kind, value: text };
-    }
-    if (isRegexLiteral(text)) return { target: "keyword", value: text };
-    if (looksLikeBv(text)) return { target: "bv", value: text };
-    if (/^\d+$/.test(text) && text.length >= 5) return { target: "uid", value: text };
-    return { target: "keyword", value: text };
-  }
-  function parseQuickInput(text, kind = "auto") {
-    const hits = [];
-    const skipped = [];
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const hit = parseQuickLine(line, kind);
-      if (hit) hits.push(hit);
-      else skipped.push(line.trim());
-    }
-    return { hits, skipped };
-  }
-
-  // src/core/panel.ts
-  var STYLE_ID3 = "zbb-panel-style";
-  var CSS2 = `
+  // src/core/ui/panelStyles.ts
+  var PANEL_CSS = `
 .zbb-panel{
   --bg:#16171a; --panel:#1b1c20; --surface:#22242a; --surface2:#272a31;
   --line:#2c2f36; --line-soft:#24272d;
@@ -2289,6 +2282,78 @@
 .zbb-num{font-variant-numeric:tabular-nums}
 .zbb-hidden{display:none!important}
 `;
+
+  // src/core/rules/quickadd.ts
+  var KIND_LABEL = {
+    keyword: "标题关键词",
+    up: "UP 主名",
+    uid: "UID",
+    bv: "BV 号",
+    regex: "正则",
+    partition: "分区",
+    allow: "白名单",
+    tags: "标签"
+  };
+  function kindLabel(kind) {
+    return KIND_LABEL[kind];
+  }
+  var AUTO_HINT = "自动判断：/…/ 当正则；BV 号当单视频；5 位以上纯数字当 UID；其余当标题关键词。写 up: / title: / part: 可限定匹配字段。";
+  function isRegexLiteral(text) {
+    if (text.length < 3 || text[0] !== "/") return false;
+    for (let i = text.length - 1; i > 0; i -= 1) {
+      if (text[i] !== "/") continue;
+      let slashes = 0;
+      for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) slashes += 1;
+      if (slashes % 2 === 1) continue;
+      if (!/^[dgimsuvy]*$/.test(text.slice(i + 1))) continue;
+      return i > 1;
+    }
+    return false;
+  }
+  function asRegexLiteral(body) {
+    return body.startsWith("/") && isRegexLiteral(body) ? body : `/${body.replace(/\//g, "\\/")}/`;
+  }
+  function looksLikeBv(text) {
+    return /^BV[0-9A-Za-z]{6,}$/i.test(text);
+  }
+  var SCOPED = /^(title|up|part(?:ition)?)\s*[:：]\s*(\S[\s\S]*)$/i;
+  function parseQuickLine(raw, kind = "auto") {
+    const text = raw.trim();
+    if (!text) return null;
+    if (SCOPED.test(text)) return { target: "keyword", value: text };
+    const prefixed = text.match(/^(uid|bv|allow|re(?:gex)?)\s*[:：]\s*(.+)$/i);
+    if (prefixed) {
+      const token = prefixed[1].toLowerCase();
+      const value = prefixed[2].trim();
+      if (token === "uid") return { target: "uid", value };
+      if (token === "bv") return { target: "bv", value };
+      if (token === "allow") return { target: "allow", value };
+      return { target: "keyword", value: asRegexLiteral(value) };
+    }
+    if (kind !== "auto") {
+      if (kind === "regex") return { target: "keyword", value: isRegexLiteral(text) ? text : asRegexLiteral(text) };
+      return { target: kind, value: text };
+    }
+    if (isRegexLiteral(text)) return { target: "keyword", value: text };
+    if (looksLikeBv(text)) return { target: "bv", value: text };
+    if (/^\d+$/.test(text) && text.length >= 5) return { target: "uid", value: text };
+    return { target: "keyword", value: text };
+  }
+  function parseQuickInput(text, kind = "auto") {
+    const hits = [];
+    const skipped = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const hit = parseQuickLine(line, kind);
+      if (hit) hits.push(hit);
+      else skipped.push(line.trim());
+    }
+    return { hits, skipped };
+  }
+
+  // src/core/panel.ts
+  var STYLE_ID3 = "zbb-panel-style";
+  var CSS2 = PANEL_CSS;
   var ICONS = {
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6l7-3z"/></svg>',
     overview: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>',
@@ -2356,7 +2421,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.6.7</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.7.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -3703,7 +3768,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     onCard: (card) => {
       if (state.settings.enabled && state.rules) {
         const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.badgeKinds.size > 0 });
-        info.tags = tagsOf(bvidFromCard(card));
+        info.tags = tagRuntime.tagsOf(bvidFromCard(card));
         const hit = matchCard(info, state.rules);
         if (hit) {
           addRecord({
@@ -3739,50 +3804,37 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       });
     }
   });
-  var tagCache = /* @__PURE__ */ new Map();
-  function tagsOf(bvid) {
-    return bvid ? tagCache.get(bvid) ?? [] : [];
-  }
+  var tagRuntime = createTagRuntime({
+    getRules: () => state.rules,
+    record: (title, reason) => addRecord({
+      biliTitle: title,
+      zhihuTitle: "",
+      score: 1,
+      reason: "rule",
+      detail: reason,
+      layer: "dom",
+      at: Date.now()
+    })
+  });
   function addTag(word) {
     const w = word.trim();
     if (!w) return;
     const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-    if (rules.tags.includes(w)) return;
-    const next = { ...rules, tags: [...rules.tags, w] };
+    const next = withTagRule(rules, w);
+    if (next === rules) return;
     state.settings = { ...state.settings, rules: next };
     saveSettings({ rules: next });
     rebuild();
+    tagRuntime.reapplyAll((tags) => tags.includes(w));
     unhideAll();
     scanner?.rescan();
     widget?.refresh();
-  }
-  function acceptTags(bvid, tags) {
-    tagCache.set(bvid, tags);
-    if (!tags.length || !state.rules) return;
-    const cards = Array.from(document.querySelectorAll(`a[href*="${bvid}"]`)).map((a) => a.closest(".bili-video-card, .feed-card")).filter((el) => !!el);
-    for (const card of cards) {
-      if (card.getAttribute("data-zbb") === "1") continue;
-      const info = extractCardInfo(card, { detectAd: false });
-      info.tags = tags;
-      const hit = matchCard(info, state.rules);
-      if (!hit) continue;
-      addRecord({
-        biliTitle: info.title || extractTitle(card),
-        zhihuTitle: "",
-        score: 1,
-        reason: "rule",
-        detail: hit.reason,
-        layer: "dom",
-        at: Date.now()
-      });
-      hideCard(card);
-    }
   }
   prefetchTags({
     cardSelector: ".bili-video-card, .feed-card",
     bvidOf: bvidFromCard,
     fetchTags: fetchVideoTags,
-    onTags: acceptTags
+    onTags: (bvid, tags) => tagRuntime.apply(bvid, tags)
   });
   var cardActions = installCardActions({
     cardSelector: ".bili-video-card, .feed-card",
@@ -3798,9 +3850,9 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       scanner?.rescan();
     },
     onAddTag: addTag,
-    fetchTags: (bvid) => fetchVideoTags(bvid).then((t) => {
-      tagCache.set(bvid, t);
-      return t;
+    fetchTags: (bvid) => fetchVideoTags(bvid).then((tags) => {
+      tagRuntime.remember(bvid, tags);
+      return tags;
     })
   });
   function syncPill() {

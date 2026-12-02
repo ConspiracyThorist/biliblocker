@@ -213,10 +213,20 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
 let cacheKey = '';
 let cacheValue: CompiledRules | null = null;
 
+/**
+ * 同一个规则对象的引用重复编译时直接命中。
+ * 面板每次渲染、每批卡片扫描都会拿同一份 settings.rules 调一次，
+ * 靠 JSON.stringify 做键等于每次都把整份规则序列化一遍（3000 条关键词约 60 KB）。
+ */
+const BY_REF = new WeakMap<RuleSet, CompiledRules>();
+
 export function compileRulesCached(set: RuleSet): CompiledRules {
+  const byRef = BY_REF.get(set);
+  if (byRef) return byRef;
   const key = JSON.stringify(set);
   if (cacheValue && key === cacheKey) return cacheValue;
   cacheKey = key;
   cacheValue = compileRules(set);
+  BY_REF.set(set, cacheValue);
   return cacheValue;
 }

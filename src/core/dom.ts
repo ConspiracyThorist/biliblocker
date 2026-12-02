@@ -298,8 +298,12 @@ export function startScanner(opts: ScannerOptions): Scanner {
 
   // 前 60 秒定时补扫，兜住 masonry 重新布局、数据晚到的情况。
   // 2s 一次：mutation 已经覆盖了绝大多数新增，定时补扫只兜漏网的；标签页不可见时直接跳过。
+  // 定时补扫只兜 mutation 漏掉的场景：前 16 秒每 2 秒一次，之后降到每 4 秒，省掉一半全文档查询
+  let ticks = 0;
   const interval = window.setInterval(() => {
     if (document.hidden) return;
+    ticks += 1;
+    if (ticks > 8 && ticks % 2 === 1) return;
     scan();
   }, 2000);
   window.setTimeout(() => window.clearInterval(interval), 60_000);

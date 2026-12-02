@@ -28,8 +28,10 @@ function settle(): void {
   resolveReady?.();
 }
 
-// 兜底：等不到列表就放行——宁可漏，也不能让首页卡住
-const timeout = window.setTimeout(settle, 800);
+// 兜底：等不到列表就放行——宁可漏，也不能让首页卡住。
+// 800ms 太紧：content 读 storage + 建池偶尔会超过它，导致同一次会话里
+// 第一请求没剪枝、后面又剪，表现为「有时拦有时不拦」。放到 2 秒，仍远小于首屏可接受等待。
+const timeout = window.setTimeout(settle, 2000);
 
 const debug = { total: 0, sourceMismatch: 0, sourceNull: 0, badNs: 0, accepted: 0, hotLen: 0, feedSeen: 0, settled: 0 };
 (window as unknown as Record<string, unknown>).__zbbDebug = debug;

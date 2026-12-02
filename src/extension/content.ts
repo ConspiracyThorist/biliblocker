@@ -2,6 +2,7 @@ import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../c
 import { bvidFromCard, installCardActions } from '../core/cardActions';
 import { fetchVideoTags } from '../core/tags';
 import { prefetchTags } from '../core/tagPrefetch';
+import { createTagRuntime, withTagRule } from '../core/tagRuntime';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
 import { unwrapSettings } from '../core/store';
 import { installCommentImagePreload } from '../core/preload';
@@ -96,6 +97,8 @@ function rebuild(entries: PoolEntry[]): void {
   pool = preparePool(freshTitles, staleTitles);
   rules = compileRulesCached(settings.rules ?? DEFAULT_SETTINGS.rules);
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
+  // 题库/规则就绪后立刻补扫一次：否则首屏那批卡片要等 2 秒的定时补扫
+  scanner?.scan();
 }
 
 function postState(): void {
@@ -238,7 +241,7 @@ scanner = startScanner({
       // 角标识别要遍历全卡节点，只有开了「广告卡 / 漫画卡」才付这份成本
       const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.badgeKinds.size > 0 });
       // 标签只有联网查到过才有；没查到就不参与判定（响应层永远拿不到标签）
-      info.tags = tagsOf(bvidFromCard(card));
+      info.tags = tagRuntime.tagsOf(bvidFromCard(card));
       const hit = matchCard(info, rules);
       if (hit) {
         pushRecord({
@@ -283,50 +286,32 @@ void load().then(() => {
   widget?.refresh();
 });
 
-/** 标签是联网查来的，按 bvid 记在本页内存里；命中规则时直接隐藏对应卡片 */
-const tagCache = new Map<string, string[]>();
-
-function tagsOf(bvid: string): string[] {
-  return bvid ? (tagCache.get(bvid) ?? []) : [];
-}
-
-/** 收下标签：先缓存，再对页面上同一个 bvid 的卡片补一次判定 */
-function acceptTags(bvid: string, tags: string[]): void {
-  tagCache.set(bvid, tags);
-  if (!tags.length || !rules) return;
-  const cards = Array.from(document.querySelectorAll(`a[href*="${bvid}"]`))
-    .map((a) => a.closest('.bili-video-card, .feed-card'))
-    .filter((el): el is Element => !!el);
-  for (const card of cards) {
-    if (card.getAttribute('data-zbb') === '1') continue;
-    const info = extractCardInfo(card, { detectAd: false });
-    info.tags = tags;
-    const hit = matchCard(info, rules);
-    if (!hit) continue;
+/** 标签运行时：按 bvid 缓存标签，命中规则就隐藏对应卡片（与油猴版共用） */
+const tagRuntime = createTagRuntime({
+  getRules: () => rules,
+  record: (title, reason) =>
     pushRecord({
-      biliTitle: info.title || extractTitle(card),
+      biliTitle: title,
       zhihuTitle: '',
       score: 1,
       reason: 'rule',
-      detail: hit.reason,
+      detail: reason,
       layer: 'dom',
       at: Date.now(),
-    });
-    hideCard(card);
-  }
-}
+    }),
+});
 
-/** 点标签 → 加进「标签」规则，并把页面上已知标签的卡片立刻重判 */
+/** 点标签 → 加进「标签」规则，并把已知标签的卡片立刻重判 */
 function addTag(word: string): void {
   const w = word.trim();
   if (!w) return;
   const current = settings.rules ?? DEFAULT_SETTINGS.rules;
-  if (current.tags.includes(w)) return;
-  const rules = { ...current, tags: [...current.tags, w] };
-  applySettings({ rules });
-  for (const [bvid, tags] of tagCache) if (tags.includes(w)) acceptTags(bvid, tags);
+  const next = withTagRule(current, w);
+  if (next === current) return;
+  applySettings({ rules: next });
+  tagRuntime.reapplyAll((tags) => tags.includes(w));
   try {
-    chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules } });
+    chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules: next } });
   } catch {
     /* 扩展上下文失效时本地已生效 */
   }
@@ -348,7 +333,11 @@ cardActions = installCardActions({
     scanner?.rescan();
   },
   onAddTag: addTag,
-  fetchTags: (bvid) => fetchVideoTags(bvid).then((t) => { tagCache.set(bvid, t); return t; }),
+  fetchTags: (bvid) =>
+    fetchVideoTags(bvid).then((tags) => {
+      tagRuntime.remember(bvid, tags);
+      return tags;
+    }),
 });
 
 // 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 40 次
@@ -356,7 +345,7 @@ prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
   fetchTags: fetchVideoTags,
-  onTags: acceptTags,
+  onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
 });
 
 // 评论区过滤：必须在 document-start 装（评论组件是 Web Component，
