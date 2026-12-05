@@ -62,6 +62,8 @@ export interface Settings {
   showCardTags: boolean;
   /** 排查用运行日志：开启后在内存里留最近 400 条，可在面板导出 */
   debugLog?: boolean;
+  /** 预留开关：默认只在首页推荐流跑视频屏蔽；置真才放开到其它页面（暂无 UI） */
+  blockOutsideFeed?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -99,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showCardActions: true,
   showCardTags: true,
   debugLog: false,
+  blockOutsideFeed: false,
 };
 
 export interface RemoteMeta {

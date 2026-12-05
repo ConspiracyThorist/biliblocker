@@ -12,6 +12,7 @@ import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type Comm
 import { createSettingsStore, unwrapSettings } from '../core/store';
 import { setLogEnabled, zlog } from '../core/log';
 import { installCommentImagePreload } from '../core/preload';
+import { isFeedPage, isVideoPage } from '../core/scope';
 import { parseRss, pickTitles } from '../core/hotparse';
 import { mergeUps, parseUpsFile, type UpEntry } from '../core/ups';
 import {
@@ -367,7 +368,17 @@ installFeedHook({
 });
 
 // ---- DOM 兜底 ----
-const scanner = startScanner({
+let scanner: ReturnType<typeof startScanner> | null = null;
+let cardActions: ReturnType<typeof installCardActions> | null = null;
+let tagPrefetch: ReturnType<typeof prefetchTags> | null = null;
+
+/** 默认只在首页推荐流跑视频屏蔽；blockOutsideFeed 是给后续开关预留的字段 */
+const allowVideoBlocking = (): boolean =>
+  isFeedPage(window.location) || state.settings.blockOutsideFeed === true;
+
+function startVideoBlocking(): void {
+  if (scanner) return;
+  scanner = startScanner({
   settings: () => state.settings,
   hot: () => allEntries(),
   onCard: (card) => {
@@ -445,7 +456,6 @@ function addTag(word: string): void {
   widget?.refresh();
 }
 
-let tagPrefetch: ReturnType<typeof prefetchTags> | null = null;
 tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
@@ -455,7 +465,7 @@ tagPrefetch = prefetchTags({
   enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0,
 });
 
-const cardActions = installCardActions({
+cardActions = installCardActions({
   cardSelector: '.bili-video-card, .feed-card',
   settings: () => ({
     showCardActions: state.settings.showCardActions !== false,
@@ -475,6 +485,24 @@ const cardActions = installCardActions({
       return tags;
     }),
 });
+
+}
+
+function stopVideoBlocking(): void {
+  scanner?.stop();
+  scanner = null;
+  cardActions?.stop();
+  cardActions = null;
+  tagPrefetch?.stop();
+  tagPrefetch = null;
+  unhideAll();
+}
+
+/** 按当前页面与配置决定跑不跑视频屏蔽；后续加开关时只改 allowVideoBlocking */
+function syncVideoBlocking(): void {
+  if (allowVideoBlocking()) startVideoBlocking();
+  else stopVideoBlocking();
+}
 
 // ---- 浮窗（与扩展同一套 core/widget）----
 
@@ -520,7 +548,7 @@ function mountUi(): void {
         unhideAll();
         scanner?.rescan();
         syncPill();
-        cardActions.refresh();
+        cardActions?.refresh();
         widget?.refresh();
       },
       onSyncSeed: () => void syncSeed(true),
@@ -537,9 +565,12 @@ function mountUi(): void {
 }
 
 rebuild();
-// 评论区过滤必须在 document-start 装（评论组件是 Web Component）
-commentFilter = installCommentFilter({ getRules: () => state.comments });
-installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
+syncVideoBlocking();
+// 评论区过滤只跟播放页有关，其它页面没有评论组件
+if (isVideoPage(window.location)) {
+  commentFilter = installCommentFilter({ getRules: () => state.comments });
+  installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
+}
 if (document.documentElement) mountUi();
 else document.addEventListener('DOMContentLoaded', mountUi, { once: true });
 

@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.8.0
+// @version      0.8.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -2011,6 +2011,32 @@
     };
   }
 
+  // src/core/scope.ts
+  var BILI_HOSTS2 = /* @__PURE__ */ new Set(["www.bilibili.com", "bilibili.com"]);
+  function toUrl(input) {
+    try {
+      if (!input) return null;
+      if (typeof input === "string") return new URL(input, "https://www.bilibili.com/");
+      if (input instanceof URL) return input;
+      return new URL(input.href);
+    } catch {
+      return null;
+    }
+  }
+  function isFeedPage(input) {
+    const url = toUrl(input);
+    if (!url) return false;
+    if (!BILI_HOSTS2.has(url.hostname.toLowerCase())) return false;
+    const path = url.pathname.replace(/\/+$/, "");
+    return path === "" || path === "/index.html";
+  }
+  function isVideoPage(input) {
+    const url = toUrl(input);
+    if (!url) return false;
+    if (!url.hostname.toLowerCase().endsWith("bilibili.com")) return false;
+    return url.pathname.startsWith("/video/") || url.pathname.startsWith("/bangumi/play/");
+  }
+
   // src/core/hotparse.ts
   function pickTitles(json) {
     const root = json;
@@ -2172,7 +2198,8 @@
     showPill: true,
     showCardActions: true,
     showCardTags: true,
-    debugLog: false
+    debugLog: false,
+    blockOutsideFeed: false
   };
   var MODES = [
     { id: "conservative", name: "保守", threshold: 0.86, hint: "只拦照搬" },
@@ -2522,7 +2549,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.1</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -3878,104 +3905,123 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       });
     }
   });
-  var scanner = startScanner({
-    settings: () => state.settings,
-    hot: () => allEntries(),
-    onCard: (card) => {
-      if (state.settings.enabled && state.rules) {
-        const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.badgeKinds.size > 0 });
-        info.tags = tagRuntime.tagsOf(bvidFromCard(card));
-        const hit = matchCard(info, state.rules);
-        if (hit) {
-          zlog("hide", hit.reason, { title: (info.title || "").slice(0, 40) });
-          addRecord({
-            biliTitle: info.title || extractTitle(card) || "（无标题广告位）",
-            zhihuTitle: "",
-            score: 1,
-            reason: "rule",
-            detail: hit.reason,
-            layer: "dom",
-            at: Date.now()
-          });
+  var scanner = null;
+  var cardActions = null;
+  var tagPrefetch = null;
+  var allowVideoBlocking = () => isFeedPage(window.location) || state.settings.blockOutsideFeed === true;
+  function startVideoBlocking() {
+    if (scanner) return;
+    scanner = startScanner({
+      settings: () => state.settings,
+      hot: () => allEntries(),
+      onCard: (card) => {
+        if (state.settings.enabled && state.rules) {
+          const info = extractCardInfo(card, { detectAd: state.rules.hideAd || state.rules.badgeKinds.size > 0 });
+          info.tags = tagRuntime.tagsOf(bvidFromCard(card));
+          const hit = matchCard(info, state.rules);
+          if (hit) {
+            zlog("hide", hit.reason, { title: (info.title || "").slice(0, 40) });
+            addRecord({
+              biliTitle: info.title || extractTitle(card) || "（无标题广告位）",
+              zhihuTitle: "",
+              score: 1,
+              reason: "rule",
+              detail: hit.reason,
+              layer: "dom",
+              at: Date.now()
+            });
+            hideCard(card);
+            return true;
+          }
+        }
+        const owner = cardOwner(card);
+        if (!owner) return false;
+        const blocked = blockedMids();
+        if (blocked.size > 0 && blocked.has(owner.mid)) {
           hideCard(card);
           return true;
         }
+        return false;
+      },
+      onHit: (biliTitle, result) => {
+        addRecord({
+          biliTitle,
+          zhihuTitle: result.zhihuTitle,
+          score: result.score,
+          reason: result.reason === "none" ? "dice" : result.reason,
+          layer: "dom",
+          at: Date.now()
+        });
       }
-      const owner = cardOwner(card);
-      if (!owner) return false;
-      const blocked = blockedMids();
-      if (blocked.size > 0 && blocked.has(owner.mid)) {
-        hideCard(card);
-        return true;
-      }
-      return false;
-    },
-    onHit: (biliTitle, result) => {
-      addRecord({
-        biliTitle,
-        zhihuTitle: result.zhihuTitle,
-        score: result.score,
-        reason: result.reason === "none" ? "dice" : result.reason,
+    });
+    const tagRuntime = createTagRuntime({
+      getRules: () => state.rules,
+      record: (title, reason) => addRecord({
+        biliTitle: title,
+        zhihuTitle: "",
+        score: 1,
+        reason: "rule",
+        detail: reason,
         layer: "dom",
         at: Date.now()
-      });
-    }
-  });
-  var tagRuntime = createTagRuntime({
-    getRules: () => state.rules,
-    record: (title, reason) => addRecord({
-      biliTitle: title,
-      zhihuTitle: "",
-      score: 1,
-      reason: "rule",
-      detail: reason,
-      layer: "dom",
-      at: Date.now()
-    })
-  });
-  function addTag(word) {
-    const w = word.trim();
-    if (!w) return;
-    const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-    const next = withTagRule(rules, w);
-    if (next === rules) return;
-    state.settings = { ...state.settings, rules: next };
-    saveSettings({ rules: next });
-    rebuild();
-    tagRuntime.reapplyAll((tags) => tags.includes(w));
-    tagPrefetch?.refresh();
-    unhideAll();
-    scanner?.rescan();
-    widget?.refresh();
-  }
-  var tagPrefetch = null;
-  tagPrefetch = prefetchTags({
-    cardSelector: ".bili-video-card, .feed-card",
-    bvidOf: bvidFromCard,
-    fetchTags: fetchVideoTags,
-    onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
-    // 没配标签规则就一次都不查，省掉无用请求
-    enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0
-  });
-  var cardActions = installCardActions({
-    cardSelector: ".bili-video-card, .feed-card",
-    settings: () => ({
-      showCardActions: state.settings.showCardActions !== false,
-      showCardTags: state.settings.showCardTags !== false
-    }),
-    ownerOf: cardOwner,
-    bvidOf: bvidFromCard,
-    onBlockUp: (owner) => {
-      addUp(owner.mid, owner.name);
+      })
+    });
+    function addTag(word) {
+      const w = word.trim();
+      if (!w) return;
+      const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+      const next = withTagRule(rules, w);
+      if (next === rules) return;
+      state.settings = { ...state.settings, rules: next };
+      saveSettings({ rules: next });
+      rebuild();
+      tagRuntime.reapplyAll((tags) => tags.includes(w));
+      tagPrefetch?.refresh();
       unhideAll();
       scanner?.rescan();
-    },
-    onAddTag: addTag,
-    fetchTags: (bvid) => fetchVideoTags(bvid).then((tags) => {
-      tagRuntime.remember(bvid, tags);
-      return tags;
-    })
-  });
+      widget?.refresh();
+    }
+    tagPrefetch = prefetchTags({
+      cardSelector: ".bili-video-card, .feed-card",
+      bvidOf: bvidFromCard,
+      fetchTags: fetchVideoTags,
+      onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
+      // 没配标签规则就一次都不查，省掉无用请求
+      enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0
+    });
+    cardActions = installCardActions({
+      cardSelector: ".bili-video-card, .feed-card",
+      settings: () => ({
+        showCardActions: state.settings.showCardActions !== false,
+        showCardTags: state.settings.showCardTags !== false
+      }),
+      ownerOf: cardOwner,
+      bvidOf: bvidFromCard,
+      onBlockUp: (owner) => {
+        addUp(owner.mid, owner.name);
+        unhideAll();
+        scanner?.rescan();
+      },
+      onAddTag: addTag,
+      fetchTags: (bvid) => fetchVideoTags(bvid).then((tags) => {
+        tagRuntime.remember(bvid, tags);
+        return tags;
+      })
+    });
+  }
+  function stopVideoBlocking() {
+    scanner?.stop();
+    scanner = null;
+    cardActions?.stop();
+    cardActions = null;
+    tagPrefetch?.stop();
+    tagPrefetch = null;
+    unhideAll();
+  }
+  function syncVideoBlocking() {
+    if (allowVideoBlocking()) startVideoBlocking();
+    else stopVideoBlocking();
+  }
   function syncPill() {
     if (state.settings.showPill === false) {
       widget?.destroy();
@@ -4014,7 +4060,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           unhideAll();
           scanner?.rescan();
           syncPill();
-          cardActions.refresh();
+          cardActions?.refresh();
           widget?.refresh();
         },
         onSyncSeed: () => void syncSeed(true),
@@ -4030,8 +4076,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     });
   }
   rebuild();
-  commentFilter = installCommentFilter({ getRules: () => state.comments });
-  installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
+  syncVideoBlocking();
+  if (isVideoPage(window.location)) {
+    commentFilter = installCommentFilter({ getRules: () => state.comments });
+    installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
+  }
   if (document.documentElement) mountUi();
   else document.addEventListener("DOMContentLoaded", mountUi, { once: true });
   if (typeof GM_registerMenuCommand === "function") {

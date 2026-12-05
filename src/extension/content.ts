@@ -7,6 +7,7 @@ import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type Comm
 import { unwrapSettings } from '../core/store';
 import { setLogEnabled, setLogSink, zlog } from '../core/log';
 import { installCommentImagePreload } from '../core/preload';
+import { isFeedPage, isVideoPage } from '../core/scope';
 import { preparePool, type HotEntry } from '../core/engine';
 import { splitByFreshness, type PoolEntry } from '../core/pool';
 import { extractCardInfo } from '../core/rules/domCard';
@@ -174,6 +175,8 @@ function applySettings(next: Partial<Settings>): void {
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
   // 日志开关跟随配置；关掉时 zlog 是空操作
   setLogEnabled(settings.debugLog === true);
+  // 页面作用域或预留开关变化时，启动/停止视频屏蔽
+  syncVideoBlocking();
   zlog('rule', '配置生效', {
     tags: settings.rules?.tags?.length ?? 0,
     keywords: settings.rules?.keywords?.length ?? 0,
@@ -258,7 +261,18 @@ window.addEventListener('message', (event: MessageEvent) => {
   }
 });
 
-scanner = startScanner({
+/**
+ * 视频屏蔽的作用域：默认只在首页推荐流跑。
+ *
+ * 搜索 / 空间 / 热门 / 视频页相关推荐都用不同的卡片结构，无条件跑扫描
+ * 只会拖慢这些页面且容易误伤。`blockOutsideFeed` 是为后续开关预留的字段，
+ * 目前没有 UI，打开后才会放开到其它页面。
+ */
+const allowVideoBlocking = (): boolean => isFeedPage(window.location) || settings.blockOutsideFeed === true;
+
+function startVideoBlocking(): void {
+  if (scanner) return;
+  scanner = startScanner({
   settings: () => settings,
   hot: () => pool,
   onCard: (card) => {
@@ -378,17 +392,37 @@ tagPrefetch = prefetchTags({
   // 没配标签规则就一次都不查，省掉无用请求
   enabled: () => (settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0,
 });
+}
 
-// 评论区过滤：必须在 document-start 装（评论组件是 Web Component，
-// attachShadow 钩子晚了就收不到影子树）
-// 评论区大图预加载：滚进视口才拉原图，命中后点开秒开
-installCommentImagePreload({ enabled: () => settings.preloadCommentImages !== false });
+function stopVideoBlocking(): void {
+  scanner?.stop();
+  scanner = null;
+  cardActions?.stop();
+  cardActions = null;
+  tagPrefetch?.stop();
+  tagPrefetch = null;
+  unhideAll();
+}
 
-commentFilter = installCommentFilter({
-  getRules: () => commentRules,
-  // 评论命中不计入视频拦截记录，避免把两件事混在一个计数里
-  onHit: () => {},
-});
+/** 按当前页面与配置决定跑不跑视频屏蔽；后续加开关时只改 allowVideoBlocking */
+function syncVideoBlocking(): void {
+  if (allowVideoBlocking()) startVideoBlocking();
+  else stopVideoBlocking();
+}
+
+syncVideoBlocking();
+
+// 评论区过滤只跟播放页有关：其它页面没有评论组件，装了也是白挂一层 shadow 钩子。
+// 必须在 document-start 装（评论组件是 Web Component，attachShadow 钩子晚了收不到影子树）。
+if (isVideoPage(window.location)) {
+  installCommentImagePreload({ enabled: () => settings.preloadCommentImages !== false });
+
+  commentFilter = installCommentFilter({
+    getRules: () => commentRules,
+    // 评论命中不计入视频拦截记录，避免把两件事混在一个计数里
+    onHit: () => {},
+  });
+}
 
 /** 右下角浮窗：只显示「已拦截 / 累计」，点开才看最近 5 条 */
 /** 播放页的当前视频：迷你面板里「屏蔽此 UP」用；非播放页返回 undefined */
