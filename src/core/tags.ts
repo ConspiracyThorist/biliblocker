@@ -6,10 +6,15 @@
  *  - 失败（网络错误 / 非 200 / 风控）**不缓存**，只进 30 秒冷却，避免一次抖动就让
  *    这个视频整个会话都拿不到标签——那会表现为「标签规则有时不生效」
  *  - 5 秒超时；失败返回空数组，不影响其它功能
+ *  - 返回完整标签列表（上限 60）：屏蔽要按全部标签判定，展示层再截前 12 个，
+ *    之前在这里就截 12 个，导致排在后面的标签永远匹配不到
  */
+
+import { zlog } from './log';
 
 const ENDPOINT = 'https://api.bilibili.com/x/tag/archive/tags?bvid=';
 const COOLDOWN_MS = 30_000;
+const MAX_TAGS = 60;
 
 /** 成功结果（含空数组） */
 const cache = new Map<string, string[]>();
@@ -31,7 +36,7 @@ async function request(bvid: string): Promise<string[] | null> {
     return json.data
       .map((t) => String(t.tag_name ?? '').trim())
       .filter(Boolean)
-      .slice(0, 12);
+      .slice(0, MAX_TAGS);
   } catch {
     return null;
   }
@@ -45,20 +50,27 @@ export function fetchVideoTags(bvid: string): Promise<string[]> {
 
   const until = cooldown.get(bvid);
   if (until !== undefined) {
-    if (Date.now() < until) return Promise.resolve([]);
+    if (Date.now() < until) {
+      zlog('tag', `cooldown ${bvid}`);
+      return Promise.resolve([]);
+    }
     cooldown.delete(bvid);
   }
 
   const running = inflight.get(bvid);
   if (running) return running;
 
+  zlog('tag', `fetch ${bvid}`);
+
   const task = request(bvid)
     .then((tags) => {
       if (tags) {
         cache.set(bvid, tags);
+        zlog('tag', `ok ${bvid}`, { count: tags.length });
         return tags;
       }
       cooldown.set(bvid, Date.now() + COOLDOWN_MS);
+      zlog('tag', `fail ${bvid}`);
       return [] as string[];
     })
     .finally(() => {

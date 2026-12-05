@@ -156,7 +156,8 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
           host.append(tip);
           return;
         }
-        for (const word of words) {
+        // 展示只放前 12 个，判定用的是完整列表
+        for (const word of words.slice(0, 12)) {
           const chip = doc.createElement('span');
           chip.className = 'tag';
           chip.textContent = word;

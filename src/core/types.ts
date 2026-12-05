@@ -60,6 +60,8 @@ export interface Settings {
   showCardActions: boolean;
   /** 卡片悬停时是否显示标签列表（点标签加屏蔽词） */
   showCardTags: boolean;
+  /** 排查用运行日志：开启后在内存里留最近 400 条，可在面板导出 */
+  debugLog?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -96,6 +98,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showPill: true,
   showCardActions: true,
   showCardTags: true,
+  debugLog: false,
 };
 
 export interface RemoteMeta {

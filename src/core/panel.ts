@@ -13,6 +13,7 @@ import type { CommentRules } from './comments';
 import { buildExport, parseImport } from './rules/import';
 import { KNOWN_BADGES } from './rules/domCard';
 import { PANEL_CSS } from './ui/panelStyles';
+import { dumpLogs, isLogEnabled } from './log';
 import { AUTO_HINT, kindLabel, parseQuickInput, type QuickKind } from './rules/quickadd';
 
 export interface PanelState {
@@ -138,7 +139,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.7.2</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -448,6 +449,8 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? 'on' : ''}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q('鼠标停在卡片左半边时显示「屏蔽此 UP」')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? 'on' : ''}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q('左半边悬停时列出这个视频的标签，点一下加进屏蔽词')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? 'on' : ''}" data-act="toggle" data-key="showCardTags"></button></div>
+        <div class="zbb-row"><div class="label">运行日志 ${q('排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程，最多保留 400 条')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? 'on' : ''}" data-act="toggle" data-key="debugLog"></button></div>
+        <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -576,6 +579,18 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
       body?.classList.toggle('zbb-hidden');
       el.querySelector('.chev')!.textContent = body?.classList.contains('zbb-hidden') ? '›' : '⌄';
+      return;
+    }
+    if (act === 'export-logs') {
+      const json = dumpLogs({ version: 'panel', enabled: isLogEnabled() });
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = doc.createElement('a');
+      a.href = url;
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      a.download = `BiliBlocker-log-${stamp}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
       return;
     }
     if (act === 'badge-all') {

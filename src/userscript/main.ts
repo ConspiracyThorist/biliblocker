@@ -10,6 +10,7 @@ import { installFeedHook } from '../core/hook';
 import { compileRulesCached, type CompiledRules } from '../core/rules/rules';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
 import { createSettingsStore, unwrapSettings } from '../core/store';
+import { setLogEnabled, zlog } from '../core/log';
 import { installCommentImagePreload } from '../core/preload';
 import { parseRss, pickTitles } from '../core/hotparse';
 import { mergeUps, parseUpsFile, type UpEntry } from '../core/ups';
@@ -160,6 +161,7 @@ function poolEntries(): PoolEntry[] {
 }
 
 function rebuild(): void {
+  setLogEnabled(state.settings.debugLog === true);
   const split = splitByFreshness(poolEntries(), Date.now(), 7);
   state.hot = preparePool(
     split.fresh.map((e) => e.title),
@@ -375,6 +377,7 @@ const scanner = startScanner({
       info.tags = tagRuntime.tagsOf(bvidFromCard(card));
       const hit = matchCard(info, state.rules);
       if (hit) {
+        zlog('hide', hit.reason, { title: (info.title || '').slice(0, 40) });
         addRecord({
           biliTitle: info.title || extractTitle(card) || '（无标题广告位）',
           zhihuTitle: '',

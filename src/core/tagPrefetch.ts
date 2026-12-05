@@ -1,3 +1,5 @@
+import { zlog } from './log';
+
 /**
  * 标签预取。
  *
@@ -83,7 +85,10 @@ export function prefetchTags(opts: TagPrefetchOptions): TagPrefetchHandle {
 
   const enqueue = (bvid: string): void => {
     if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
-    if (done.size >= limit) return;
+    if (done.size >= limit) {
+      zlog('tag', 'prefetch 已达上限', { limit });
+      return;
+    }
     queue.push(bvid);
     pump();
   };

@@ -5,6 +5,7 @@
  * 具体差异（规则从哪来、记录怎么写、卡片怎么隐藏）用回调注入。
  */
 import { extractTitle, hideCard } from './dom';
+import { zlog } from './log';
 import type { Settings } from './types';
 import { extractCardInfo } from './rules/domCard';
 import { matchCard, type CompiledRules } from './rules/rules';
@@ -53,6 +54,7 @@ export function createTagRuntime(opts: TagRuntimeOptions): TagRuntime {
       const info = extractCardInfo(card, { detectAd: false });
       info.tags = tags;
       const hit = matchCard(info, rules);
+      zlog('tag', `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null });
       if (!hit) continue;
       opts.record(info.title || extractTitle(card), hit.reason);
       hide(card);

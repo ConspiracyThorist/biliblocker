@@ -5,6 +5,7 @@ import { prefetchTags } from '../core/tagPrefetch';
 import { createTagRuntime, withTagRule } from '../core/tagRuntime';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
 import { unwrapSettings } from '../core/store';
+import { setLogEnabled, setLogSink, zlog } from '../core/log';
 import { installCommentImagePreload } from '../core/preload';
 import { preparePool, type HotEntry } from '../core/engine';
 import { splitByFreshness, type PoolEntry } from '../core/pool';
@@ -49,6 +50,19 @@ let widget: ReturnType<typeof mountWidget> | null = null;
 let cardActions: ReturnType<typeof installCardActions> | null = null;
 let ups: UpEntry[] = [];
 
+/**
+ * 日志落盘：开启「运行日志」后把最近 200 条写进 storage，
+ * 刷新页面也能回看；节流 800ms，避免每条日志都写一次。
+ */
+let logFlushTimer = 0;
+setLogSink((entries) => {
+  if (logFlushTimer) return;
+  logFlushTimer = window.setTimeout(() => {
+    logFlushTimer = 0;
+    void chrome.storage.local.set({ 'zbb:log': { at: Date.now(), entries: entries.slice(-200) } });
+  }, 800);
+});
+
 function addUp(mid: number, name: string): void {
   if (ups.some((u) => u.mid === mid)) return;
   ups = [...ups, { mid, name, source: 'manual', addedAt: Date.now() }];
@@ -92,6 +106,8 @@ function showContributeNotice(): void {
 
 /** 池子按新鲜度切两段：老条目在匹配时要更高的分数 */
 function rebuild(entries: PoolEntry[]): void {
+  // 首次加载不走 applySettings，日志开关要在这里也同步一次
+  setLogEnabled(settings.debugLog === true);
   const split = splitByFreshness(entries, Date.now(), 7);
   freshTitles = split.fresh.map((e) => e.title);
   staleTitles = split.stale.map((e) => e.title);
@@ -156,6 +172,13 @@ function applySettings(next: Partial<Settings>): void {
   // 否则用户看到的就是「删了还在」（Greasyfork 反馈里被点名的问题）。
   rules = compileRulesCached(settings.rules ?? DEFAULT_SETTINGS.rules);
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
+  // 日志开关跟随配置；关掉时 zlog 是空操作
+  setLogEnabled(settings.debugLog === true);
+  zlog('rule', '配置生效', {
+    tags: settings.rules?.tags?.length ?? 0,
+    keywords: settings.rules?.keywords?.length ?? 0,
+    badgeKinds: settings.rules?.badgeKinds?.length ?? 0,
+  });
   // 标签规则可能刚被加上：让预取重新扫一遍当前卡片
   tagPrefetch?.refresh();
   unhideAll();
@@ -248,6 +271,7 @@ scanner = startScanner({
       info.tags = tagRuntime.tagsOf(bvidFromCard(card));
       const hit = matchCard(info, rules);
       if (hit) {
+        zlog('hide', hit.reason, { title: (info.title || '').slice(0, 40) });
         pushRecord({
           biliTitle: info.title || extractTitle(card) || '（无标题广告位）',
           zhihuTitle: '',

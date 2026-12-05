@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.7.2
+// @version      0.8.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -612,7 +612,7 @@
             host.append(tip);
             return;
           }
-          for (const word of words) {
+          for (const word of words.slice(0, 12)) {
             const chip = doc.createElement("span");
             chip.className = "tag";
             chip.textContent = word;
@@ -739,9 +739,50 @@
     return (href.match(/\/video\/(BV[0-9A-Za-z]+)/) ?? [])[1] ?? "";
   }
 
+  // src/core/log.ts
+  var MAX_ENTRIES = 400;
+  var enabled = false;
+  var buffer = [];
+  var sink = null;
+  function setLogEnabled(value) {
+    enabled = !!value;
+    if (!enabled) buffer = [];
+  }
+  function isLogEnabled() {
+    return enabled;
+  }
+  function zlog(tag, msg, data) {
+    if (!enabled) return;
+    const entry = { at: Date.now(), tag, msg, data };
+    buffer.push(entry);
+    if (buffer.length > MAX_ENTRIES) buffer = buffer.slice(-MAX_ENTRIES);
+    try {
+      sink?.(buffer);
+    } catch {
+    }
+    try {
+      console.debug("[zbb]", tag, msg, data ?? "");
+    } catch {
+    }
+  }
+  function dumpLogs(meta = {}) {
+    return JSON.stringify(
+      {
+        app: "BiliBlocker",
+        kind: "log",
+        exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        ...meta,
+        entries: buffer
+      },
+      null,
+      2
+    );
+  }
+
   // src/core/tags.ts
   var ENDPOINT = "https://api.bilibili.com/x/tag/archive/tags?bvid=";
   var COOLDOWN_MS = 3e4;
+  var MAX_TAGS = 60;
   var cache = /* @__PURE__ */ new Map();
   var inflight = /* @__PURE__ */ new Map();
   var cooldown = /* @__PURE__ */ new Map();
@@ -754,7 +795,7 @@
       if (!res.ok) return null;
       const json = await res.json();
       if (json.code !== 0 || !Array.isArray(json.data)) return null;
-      return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, 12);
+      return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, MAX_TAGS);
     } catch {
       return null;
     }
@@ -765,17 +806,23 @@
     if (hit) return Promise.resolve(hit);
     const until = cooldown.get(bvid);
     if (until !== void 0) {
-      if (Date.now() < until) return Promise.resolve([]);
+      if (Date.now() < until) {
+        zlog("tag", `cooldown ${bvid}`);
+        return Promise.resolve([]);
+      }
       cooldown.delete(bvid);
     }
     const running = inflight.get(bvid);
     if (running) return running;
+    zlog("tag", `fetch ${bvid}`);
     const task = request(bvid).then((tags) => {
       if (tags) {
         cache.set(bvid, tags);
+        zlog("tag", `ok ${bvid}`, { count: tags.length });
         return tags;
       }
       cooldown.set(bvid, Date.now() + COOLDOWN_MS);
+      zlog("tag", `fail ${bvid}`);
       return [];
     }).finally(() => {
       inflight.delete(bvid);
@@ -824,7 +871,10 @@
     };
     const enqueue = (bvid) => {
       if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
-      if (done.size >= limit) return;
+      if (done.size >= limit) {
+        zlog("tag", "prefetch 已达上限", { limit });
+        return;
+      }
       queue.push(bvid);
       pump();
     };
@@ -1354,6 +1404,7 @@
         const info = extractCardInfo(card, { detectAd: false });
         info.tags = tags;
         const hit = matchCard(info, rules);
+        zlog("tag", `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null });
         if (!hit) continue;
         opts.record(info.title || extractTitle(card), hit.reason);
         hide(card);
@@ -2120,7 +2171,8 @@
     preloadCommentImages: true,
     showPill: true,
     showCardActions: true,
-    showCardTags: true
+    showCardTags: true,
+    debugLog: false
   };
   var MODES = [
     { id: "conservative", name: "保守", threshold: 0.86, hint: "只拦照搬" },
@@ -2470,7 +2522,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.7.2</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2731,6 +2783,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片左半边时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q("左半边悬停时列出这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
+        <div class="zbb-row"><div class="label">运行日志 ${q("排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程，最多保留 400 条")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? "on" : ""}" data-act="toggle" data-key="debugLog"></button></div>
+        <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -2856,6 +2910,18 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
         body?.classList.toggle("zbb-hidden");
         el.querySelector(".chev").textContent = body?.classList.contains("zbb-hidden") ? "›" : "⌄";
+        return;
+      }
+      if (act === "export-logs") {
+        const json = dumpLogs({ version: "panel", enabled: isLogEnabled() });
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = doc.createElement("a");
+        a.href = url;
+        const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        a.download = `BiliBlocker-log-${stamp}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2e3);
         return;
       }
       if (act === "badge-all") {
@@ -3635,6 +3701,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     return Array.isArray(raw?.entries) ? raw.entries : [];
   }
   function rebuild() {
+    setLogEnabled(state.settings.debugLog === true);
     const split = splitByFreshness(poolEntries(), Date.now(), 7);
     state.hot = preparePool(
       split.fresh.map((e) => e.title),
@@ -3820,6 +3887,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         info.tags = tagRuntime.tagsOf(bvidFromCard(card));
         const hit = matchCard(info, state.rules);
         if (hit) {
+          zlog("hide", hit.reason, { title: (info.title || "").slice(0, 40) });
           addRecord({
             biliTitle: info.title || extractTitle(card) || "（无标题广告位）",
             zhihuTitle: "",
