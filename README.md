@@ -14,6 +14,7 @@
 
 ![概览](assets/shots/panel-overview.png)
 ![规则](assets/shots/panel-rules.png)
+![设置](assets/shots/panel-settings.png)
 
 ## 能做什么
 
