@@ -60,7 +60,7 @@ setLogSink((entries) => {
   if (logFlushTimer) return;
   logFlushTimer = window.setTimeout(() => {
     logFlushTimer = 0;
-    void chrome.storage.local.set({ 'zbb:log': { at: Date.now(), entries: entries.slice(-400) } });
+    void chrome.storage.local.set({ 'zbb:log': { at: Date.now(), entries: entries.slice(-1000) } });
   }, 800);
 });
 
@@ -75,10 +75,20 @@ function addUp(mid: number, name: string): void {
 }
 
 function logRules(): void {
+  const r = settings.rules;
   zlog('rule', '配置生效', {
-    tagRules: settings.rules?.tags ?? [],
-    keywords: settings.rules?.keywords?.length ?? 0,
-    badgeKinds: settings.rules?.badgeKinds?.length ?? 0,
+    enabled: settings.enabled,
+    threshold: settings.threshold,
+    minLen: settings.minLen,
+    tagRules: r?.tags ?? [],
+    keywords: r?.keywords?.length ?? 0,
+    upNames: r?.upNames?.length ?? 0,
+    uids: r?.uids?.length ?? 0,
+    bvids: r?.bvids?.length ?? 0,
+    whitelist: settings.whitelist?.length ?? 0,
+    badgeKinds: r?.badgeKinds?.length ?? 0,
+    hideAd: r?.hideAd ?? false,
+    upBlockEnabled: settings.upBlockEnabled,
   });
 }
 
@@ -275,12 +285,15 @@ function startVideoBlocking(): void {
         hideCard(card);
         return true;
       }
+      // 走到这里说明规则层没命中：记下原因（标签没查到 vs 查到了但没规则匹配）
+      logPass(info, cardBvid, info.tags.length ? 'no-rule' : 'no-tags');
     }
 
     const owner = cardOwner(card);
     if (!owner) return false;
     // UP 库命中：整张卡片藏掉，不再走标题匹配
     if (settings.upBlockEnabled && ups.some((entry) => entry.mid === owner.mid)) {
+      zlog('hide', `UP:${owner.mid}`, { title: (extractTitle(card) || '').slice(0, 40) });
       hideCard(card);
       return true;
     }
@@ -323,6 +336,23 @@ const tagRuntime = createTagRuntime({
 /** 点标签 → 加进「标签」规则，并把已知标签的卡片立刻重判 */
 /** 已记录过「缺标签」的 bvid，避免每轮扫描刷屏 */
 const missingTagLogged = new Set<string>();
+/** 已记录过「未命中」的 bvid，避免每轮扫描刷屏 */
+const passLogged = new Set<string>();
+
+/**
+ * 记一条「这张卡为什么没被拦」：只看一次，避免滚动/重扫把日志刷爆。
+ * why 的取值：no-tags（没查到标签）/ no-rule（查到了但没规则匹配）/ disabled（开关关）。
+ */
+function logPass(info: { title?: string; tags?: string[] }, bvid: string, why: string): void {
+  if (!bvid || passLogged.has(bvid)) return;
+  passLogged.add(bvid);
+  if (passLogged.size > 1000) passLogged.clear();
+  zlog('pass', `未命中 ${bvid}`, {
+    title: (info.title || '').slice(0, 40),
+    tags: info.tags?.length ?? 0,
+    why,
+  });
+}
 function logMissingTags(bvid: string): void {
   if (!bvid || missingTagLogged.has(bvid) || missingTagLogged.size > 500) return;
   missingTagLogged.add(bvid);

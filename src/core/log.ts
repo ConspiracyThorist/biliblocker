@@ -5,7 +5,7 @@
  *  - 默认关闭，不写控制台、不影响性能（只多一次布尔判断）
  *  - 开启后保留最近 N 条环形缓冲，可在面板导出 JSON
  *  - 内容脚本可以接一个 sink，把日志落到 storage，刷新后还能回看
- *  - 记录点集中在决策链上：规则就绪、标签拉取、标签判定、卡片隐藏
+ *  - 记录点集中在决策链上：规则就绪、标签拉取、标签判定、卡片隐藏、**未命中原因**
  *  - 不记录账号信息，只有 bvid / 标题 / 规则名这类排查必需字段
  */
 
@@ -20,7 +20,7 @@ export interface LogEntry {
   data?: unknown;
 }
 
-const MAX_ENTRIES = 800;
+const MAX_ENTRIES = 2000;
 
 let enabled = false;
 let buffer: LogEntry[] = [];
