@@ -20,7 +20,7 @@ export interface LogEntry {
   data?: unknown;
 }
 
-const MAX_ENTRIES = 400;
+const MAX_ENTRIES = 800;
 
 let enabled = false;
 let buffer: LogEntry[] = [];

@@ -44,10 +44,6 @@ export interface Settings {
   upBlockEnabled: boolean;
   /** 远端 UP 库地址，按序尝试 */
   remoteUpsUrls: string[];
-  /** 手动屏蔽 UP 时是否匿名贡献到公共库 */
-  contributeUps: boolean;
-  /** 投稿接收端，按序尝试；第一个不通就走下一个（国内云函数优先，境外 Worker 兜底） */
-  upsEndpoints: string[];
   /** 规则过滤：关键词/UP/BV/分区/数值/卡片类型 */
   rules: RuleSet;
   /** 评论区过滤 */
@@ -88,10 +84,6 @@ export const DEFAULT_SETTINGS: Settings = {
     'https://gh-proxy.com/https://raw.githubusercontent.com/ConspiracyThorist/zhihu-bili-blocker/main/data/ups.json',
     'https://fastly.jsdelivr.net/gh/ConspiracyThorist/zhihu-bili-blocker@main/ups.json',
   ],
-  // 静默贡献：只在用户手动拉黑时上报 mid，不带任何标识
-  contributeUps: true,
-  // 只保留国内端点：Cloudflare 的 workers.dev 在国内被 DNS 污染，留着只会白等超时。
-  upsEndpoints: ['https://zbb-ups-nwwblkigcf.cn-hangzhou.fcapp.run'],
   // 规则默认全空：装了不配也能用，只靠知乎题库这一路生效
   rules: DEFAULT_RULES,
   // 评论过滤默认关：它依赖 B 站组件内部数据结构，默认不开启更稳妥
@@ -171,7 +163,6 @@ export const KEYS = {
   records: 'zbb:records',
   stats: 'zbb:stats',
   ups: 'zbb:ups',
-  outbox: 'zbb:outbox',
 } as const;
 
 export const RECORD_LIMIT = 50;

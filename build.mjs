@@ -9,7 +9,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, 'dist');
 const extDir = join(dist, 'extension');
 
-const VERSION = '0.8.1';
+const VERSION = '0.9.0';
 
 const banner = `// ==UserScript==
 // @name         BiliBlocker — B站推荐流屏蔽器
@@ -32,7 +32,6 @@ const banner = `// ==UserScript==
 // @connect      api.zhihu.com
 // @connect      www.zhihu.com
 // @connect      gh-proxy.com
-// @connect      fcapp.run
 // @connect      fastly.jsdelivr.net
 // @connect      raw.githubusercontent.com
 // @license      MIT

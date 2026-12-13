@@ -60,7 +60,7 @@ setLogSink((entries) => {
   if (logFlushTimer) return;
   logFlushTimer = window.setTimeout(() => {
     logFlushTimer = 0;
-    void chrome.storage.local.set({ 'zbb:log': { at: Date.now(), entries: entries.slice(-200) } });
+    void chrome.storage.local.set({ 'zbb:log': { at: Date.now(), entries: entries.slice(-400) } });
   }, 800);
 });
 
@@ -70,39 +70,8 @@ function addUp(mid: number, name: string): void {
   void chrome.storage.local.set({
     [KEYS.ups]: { entries: ups, updatedAt: Date.now(), error: '' },
   });
-  // 匿名贡献：只发 mid 和名字，不带任何用户标识
-  try {
-    chrome.runtime.sendMessage({ type: 'SUBMIT_UP', mid, name });
-  } catch {
-    /* 扩展上下文失效时忽略，本地屏蔽已经生效 */
-  }
-  showContributeNotice();
   postState();
   widget?.refresh();
-}
-
-/** 首次贡献时提示一次，之后不再打扰 */
-function showContributeNotice(): void {
-  const KEY = 'zbb:contribute-notice';
-  try {
-    if (localStorage.getItem(KEY)) return;
-    localStorage.setItem(KEY, '1');
-  } catch {
-    return;
-  }
-  if (!settings.contributeUps) return;
-
-  const tip = document.createElement('div');
-  tip.textContent = '已匿名提交到公共 UP 库（仅上传 UP 编号，可在扩展设置里关闭）';
-  tip.style.cssText = [
-    'position:fixed', 'left:50%', 'bottom:64px', 'transform:translateX(-50%)',
-    'z-index:2147483641', 'padding:8px 14px', 'border-radius:999px',
-    'background:rgba(20,22,27,.92)', 'color:#e8eaed', 'font:12px/1.5',
-    '-apple-system,"Segoe UI","Microsoft YaHei",sans-serif',
-    'border:1px solid rgba(255,255,255,.16)', 'pointer-events:none',
-  ].join(';');
-  document.body?.appendChild(tip);
-  window.setTimeout(() => tip.remove(), 5200);
 }
 
 /** 池子按新鲜度切两段：老条目在匹配时要更高的分数 */
@@ -178,7 +147,7 @@ function applySettings(next: Partial<Settings>): void {
   // 页面作用域或预留开关变化时，启动/停止视频屏蔽
   syncVideoBlocking();
   zlog('rule', '配置生效', {
-    tags: settings.rules?.tags?.length ?? 0,
+    tagRules: settings.rules?.tags ?? [],
     keywords: settings.rules?.keywords?.length ?? 0,
     badgeKinds: settings.rules?.badgeKinds?.length ?? 0,
   });
@@ -282,7 +251,10 @@ function startVideoBlocking(): void {
       // 角标识别要遍历全卡节点，只有开了「广告卡 / 漫画卡」才付这份成本
       const info = extractCardInfo(card, { detectAd: rules.hideAd || rules.badgeKinds.size > 0 });
       // 标签只有联网查到过才有；没查到就不参与判定（响应层永远拿不到标签）
-      info.tags = tagRuntime.tagsOf(bvidFromCard(card));
+      const cardBvid = bvidFromCard(card);
+      info.tags = tagRuntime.tagsOf(cardBvid);
+      // 配了标签规则却还没拿到这个视频的标签：记一次，方便判断「是没查还是没匹配」
+      if (!info.tags.length && !rules.tags.empty) logMissingTags(cardBvid);
       const hit = matchCard(info, rules);
       if (hit) {
         zlog('hide', hit.reason, { title: (info.title || '').slice(0, 40) });
@@ -344,6 +316,14 @@ const tagRuntime = createTagRuntime({
 });
 
 /** 点标签 → 加进「标签」规则，并把已知标签的卡片立刻重判 */
+/** 已记录过「缺标签」的 bvid，避免每轮扫描刷屏 */
+const missingTagLogged = new Set<string>();
+function logMissingTags(bvid: string): void {
+  if (!bvid || missingTagLogged.has(bvid) || missingTagLogged.size > 500) return;
+  missingTagLogged.add(bvid);
+  zlog('tag', 'no-tags', { bvid });
+}
+
 function addTag(word: string): void {
   const w = word.trim();
   if (!w) return;

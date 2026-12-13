@@ -54,7 +54,7 @@ export function createTagRuntime(opts: TagRuntimeOptions): TagRuntime {
       const info = extractCardInfo(card, { detectAd: false });
       info.tags = tags;
       const hit = matchCard(info, rules);
-      zlog('tag', `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null });
+      zlog('tag', `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null, tags: tags.slice(0, 20) });
       if (!hit) continue;
       opts.record(info.title || extractTitle(card), hit.reason);
       hide(card);

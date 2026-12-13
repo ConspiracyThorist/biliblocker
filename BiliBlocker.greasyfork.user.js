@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.8.1
+// @version      0.9.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -19,7 +19,6 @@
 // @connect      api.zhihu.com
 // @connect      www.zhihu.com
 // @connect      gh-proxy.com
-// @connect      fcapp.run
 // @connect      fastly.jsdelivr.net
 // @connect      raw.githubusercontent.com
 // @license      MIT
@@ -740,7 +739,7 @@
   }
 
   // src/core/log.ts
-  var MAX_ENTRIES = 400;
+  var MAX_ENTRIES = 800;
   var enabled = false;
   var buffer = [];
   var sink = null;
@@ -818,7 +817,7 @@
     const task = request(bvid).then((tags) => {
       if (tags) {
         cache.set(bvid, tags);
-        zlog("tag", `ok ${bvid}`, { count: tags.length });
+        zlog("tag", `ok ${bvid}`, { count: tags.length, tags: tags.slice(0, 20) });
         return tags;
       }
       cooldown.set(bvid, Date.now() + COOLDOWN_MS);
@@ -1404,7 +1403,7 @@
         const info = extractCardInfo(card, { detectAd: false });
         info.tags = tags;
         const hit = matchCard(info, rules);
-        zlog("tag", `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null });
+        zlog("tag", `judge ${bvid}`, { tagCount: tags.length, hit: hit?.reason ?? null, tags: tags.slice(0, 20) });
         if (!hit) continue;
         opts.record(info.title || extractTitle(card), hit.reason);
         hide(card);
@@ -2186,10 +2185,6 @@
       "https://gh-proxy.com/https://raw.githubusercontent.com/ConspiracyThorist/zhihu-bili-blocker/main/data/ups.json",
       "https://fastly.jsdelivr.net/gh/ConspiracyThorist/zhihu-bili-blocker@main/ups.json"
     ],
-    // 静默贡献：只在用户手动拉黑时上报 mid，不带任何标识
-    contributeUps: true,
-    // 只保留国内端点：Cloudflare 的 workers.dev 在国内被 DNS 污染，留着只会白等超时。
-    upsEndpoints: ["https://zbb-ups-nwwblkigcf.cn-hangzhou.fcapp.run"],
     // 规则默认全空：装了不配也能用，只靠知乎题库这一路生效
     rules: DEFAULT_RULES,
     // 评论过滤默认关：它依赖 B 站组件内部数据结构，默认不开启更稳妥
@@ -2214,8 +2209,7 @@
     hot: "zbb:hot",
     records: "zbb:records",
     stats: "zbb:stats",
-    ups: "zbb:ups",
-    outbox: "zbb:outbox"
+    ups: "zbb:ups"
   };
   var RECORD_LIMIT = 50;
   var REMOTE_MAX_BYTES = 4 * 1024 * 1024;
@@ -2549,7 +2543,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2805,7 +2799,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       <div class="zbb-card" style="padding:2px 13px">
         <div class="zbb-row"><div><div class="label">启用拦截</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.enabled ? "on" : ""}" data-act="toggle" data-key="enabled"></button></div>
         <div class="zbb-row"><div><div class="label">按 UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? "on" : ""}" data-act="toggle" data-key="upBlockEnabled"></button></div>
-        <div class="zbb-row"><div class="label">匿名上报 UP 编号 ${q("只上传 UP 编号与昵称，不含任何账号信息")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? "on" : ""}" data-act="toggle" data-key="contributeUps"></button></div>
         <div class="zbb-row"><div class="label">评论区大图预加载 ${q("滚到图片附近就缓存原图，点开秒开；会多花一点流量")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? "on" : ""}" data-act="toggle" data-key="preloadCommentImages"></button></div>
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片左半边时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
@@ -3422,22 +3415,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         info.textContent = cfg.getPoolInfo();
         body.append(info);
       }
-      if (cfg.getContribute && cfg.onContribute) {
-        const row = document.createElement("div");
-        row.className = "adv-row";
-        const label2 = document.createElement("span");
-        label2.textContent = "匿名贡献 UP";
-        const toggle = document.createElement("input");
-        toggle.type = "checkbox";
-        toggle.className = "adv-toggle";
-        toggle.checked = cfg.getContribute();
-        toggle.title = "手动屏蔽 UP 时把 UP 编号提交到公共库审核，可随时关闭";
-        toggle.addEventListener("change", () => {
-          cfg.onContribute?.(toggle.checked);
-        });
-        row.append(label2, toggle);
-        body.append(row);
-      }
       if (cfg.getSeedUrl || cfg.onSyncSeed) {
         const input = document.createElement("input");
         input.type = "text";
@@ -3678,27 +3655,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     if (!state.settings.upBlockEnabled) return /* @__PURE__ */ new Set();
     return new Set(state.ups.entries.map((entry) => entry.mid));
   }
-  function submitUp(mid, name) {
-    if (!state.settings.contributeUps) return;
-    const endpoints = (state.settings.upsEndpoints ?? []).map((u) => u.trim().replace(/\/$/, "")).filter(Boolean);
-    if (endpoints.length === 0) return;
-    const attempt = (index) => {
-      if (index >= endpoints.length) return;
-      GM_xmlhttpRequest({
-        method: "POST",
-        url: `${endpoints[index]}/submit`,
-        timeout: 8e3,
-        headers: { "content-type": "application/json" },
-        data: JSON.stringify({ mid, name }),
-        onload: (res) => {
-          if (res.status < 200 || res.status >= 300) attempt(index + 1);
-        },
-        onerror: () => attempt(index + 1),
-        ontimeout: () => attempt(index + 1)
-      });
-    };
-    attempt(0);
-  }
   function addUp(mid, name) {
     if (state.ups.entries.some((entry) => entry.mid === mid)) return;
     state.ups = {
@@ -3706,7 +3662,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       updatedAt: Date.now()
     };
     writeJson(KEYS.ups, state.ups);
-    submitUp(mid, name);
     widget?.refresh();
   }
   var sessionHits = 0;

@@ -139,7 +139,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.8.1</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -444,7 +444,6 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       <div class="zbb-card" style="padding:2px 13px">
         <div class="zbb-row"><div><div class="label">启用拦截</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.enabled ? 'on' : ''}" data-act="toggle" data-key="enabled"></button></div>
         <div class="zbb-row"><div><div class="label">按 UP 库整号屏蔽</div></div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.upBlockEnabled ? 'on' : ''}" data-act="toggle" data-key="upBlockEnabled"></button></div>
-        <div class="zbb-row"><div class="label">匿名上报 UP 编号 ${q('只上传 UP 编号与昵称，不含任何账号信息')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.contributeUps ? 'on' : ''}" data-act="toggle" data-key="contributeUps"></button></div>
         <div class="zbb-row"><div class="label">评论区大图预加载 ${q('滚到图片附近就缓存原图，点开秒开；会多花一点流量')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.preloadCommentImages !== false ? 'on' : ''}" data-act="toggle" data-key="preloadCommentImages"></button></div>
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? 'on' : ''}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q('鼠标停在卡片左半边时显示「屏蔽此 UP」')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? 'on' : ''}" data-act="toggle" data-key="showCardActions"></button></div>

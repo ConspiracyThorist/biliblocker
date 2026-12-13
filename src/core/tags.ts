@@ -66,7 +66,7 @@ export function fetchVideoTags(bvid: string): Promise<string[]> {
     .then((tags) => {
       if (tags) {
         cache.set(bvid, tags);
-        zlog('tag', `ok ${bvid}`, { count: tags.length });
+        zlog('tag', `ok ${bvid}`, { count: tags.length, tags: tags.slice(0, 20) });
         return tags;
       }
       cooldown.set(bvid, Date.now() + COOLDOWN_MS);
