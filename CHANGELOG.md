@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-13
+
+### Changed
+
+- 移除 `manifest.json` 里残留的旧投稿端点 `host_permissions`（0.9.0 删功能时漏掉了权限声明）
+
 ## [0.9.2] - 2026-12-13
 
 ### Changed
