@@ -39,9 +39,9 @@ const MAX_ATTEMPTS = 2;
 export function prefetchTags(opts: TagPrefetchOptions): TagPrefetchHandle {
   const doc = opts.doc ?? document;
   const win = doc.defaultView;
-  const limit = opts.limit ?? 60;
-  const concurrency = opts.concurrency ?? 3;
-  const gapMs = opts.gapMs ?? 120;
+  const limit = opts.limit ?? 120;
+  const concurrency = opts.concurrency ?? 2;
+  const gapMs = opts.gapMs ?? 150;
 
   /** 已经成功拿到结果的 bvid（不再请求） */
   const done = new Set<string>();
@@ -83,10 +83,13 @@ export function prefetchTags(opts: TagPrefetchOptions): TagPrefetchHandle {
     }
   };
 
-  const enqueue = (bvid: string): void => {
+  const enqueue = (card: Element): void => {
+    const bvid = opts.bvidOf(card);
     if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
+    // 已经被别的规则藏掉的卡不用再查标签：省请求，也省得白判
+    if (card.closest('[data-zbb="1"]')) return;
     if (done.size >= limit) {
-      zlog('tag', 'prefetch 已达上限', { limit });
+      zlog('tag', 'prefetch 已达上限', { limit, skipped: bvid });
       return;
     }
     queue.push(bvid);
@@ -99,7 +102,7 @@ export function prefetchTags(opts: TagPrefetchOptions): TagPrefetchHandle {
     if (!shouldRun() || !doc.documentElement) return;
     const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
     if (!win || typeof win.IntersectionObserver !== 'function') {
-      for (const card of cards) enqueue(opts.bvidOf(card));
+      for (const card of cards) enqueue(card);
       return;
     }
     if (!observer) {
@@ -108,7 +111,7 @@ export function prefetchTags(opts: TagPrefetchOptions): TagPrefetchHandle {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
             observer?.unobserve(entry.target);
-            enqueue(opts.bvidOf(entry.target));
+            enqueue(entry.target);
           }
         },
         { rootMargin: '200px' },

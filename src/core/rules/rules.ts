@@ -148,11 +148,21 @@ export function matchCard(info: CardInfo, rules: CompiledRules): RuleHit | null 
   if (info.badgeKind && rules.badgeKinds.has(info.badgeKind)) return { reason: `角标:${info.badgeKind}` };
   if (rules.hideLive && info.isLive) return { reason: '直播卡' };
 
-  // 标签：只有联网查到过才判（响应层拿不到标签）
+  // 标签：只有联网查到过才判（响应层拿不到标签）。
+  // 先精确匹配；不中再退一步做「包含」匹配，覆盖「梁文峰 / 梁文锋」这类写法差异。
   if (info.tags?.length) {
     for (const tag of info.tags) {
       const hit = whichHit(tag, rules.tags);
       if (hit) return { reason: `标签:${hit}` };
+    }
+    for (const tag of info.tags) {
+      const normTag = lc(tag);
+      for (const line of rules.tags.plainSrc) {
+        const normLine = lc(line);
+        if (normLine.length >= 2 && (normTag.includes(normLine) || normLine.includes(normTag))) {
+          return { reason: `标签:${line}` };
+        }
+      }
     }
   }
 

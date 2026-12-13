@@ -74,6 +74,14 @@ function addUp(mid: number, name: string): void {
   widget?.refresh();
 }
 
+function logRules(): void {
+  zlog('rule', '配置生效', {
+    tagRules: settings.rules?.tags ?? [],
+    keywords: settings.rules?.keywords?.length ?? 0,
+    badgeKinds: settings.rules?.badgeKinds?.length ?? 0,
+  });
+}
+
 /** 池子按新鲜度切两段：老条目在匹配时要更高的分数 */
 function rebuild(entries: PoolEntry[]): void {
   // 首次加载不走 applySettings，日志开关要在这里也同步一次
@@ -86,6 +94,7 @@ function rebuild(entries: PoolEntry[]): void {
   commentRules = compileComments(settings.comments ?? DEFAULT_COMMENT_RULES);
   // 标签规则可能刚被加上：让预取重新扫一遍当前卡片
   tagPrefetch?.refresh();
+  logRules();
   // 题库/规则就绪后立刻补扫一次：否则首屏那批卡片要等 2 秒的定时补扫
   scanner?.scan();
 }
@@ -146,11 +155,7 @@ function applySettings(next: Partial<Settings>): void {
   setLogEnabled(settings.debugLog === true);
   // 页面作用域或预留开关变化时，启动/停止视频屏蔽
   syncVideoBlocking();
-  zlog('rule', '配置生效', {
-    tagRules: settings.rules?.tags ?? [],
-    keywords: settings.rules?.keywords?.length ?? 0,
-    badgeKinds: settings.rules?.badgeKinds?.length ?? 0,
-  });
+  logRules();
   // 标签规则可能刚被加上：让预取重新扫一遍当前卡片
   tagPrefetch?.refresh();
   unhideAll();

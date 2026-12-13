@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.9.0
+// @version      0.9.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -835,9 +835,9 @@
   function prefetchTags(opts) {
     const doc = opts.doc ?? document;
     const win2 = doc.defaultView;
-    const limit = opts.limit ?? 60;
-    const concurrency = opts.concurrency ?? 3;
-    const gapMs = opts.gapMs ?? 120;
+    const limit = opts.limit ?? 120;
+    const concurrency = opts.concurrency ?? 2;
+    const gapMs = opts.gapMs ?? 150;
     const done = /* @__PURE__ */ new Set();
     const attempts = /* @__PURE__ */ new Map();
     const queue = [];
@@ -868,10 +868,12 @@
         });
       }
     };
-    const enqueue = (bvid) => {
+    const enqueue = (card) => {
+      const bvid = opts.bvidOf(card);
       if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
+      if (card.closest('[data-zbb="1"]')) return;
       if (done.size >= limit) {
-        zlog("tag", "prefetch 已达上限", { limit });
+        zlog("tag", "prefetch 已达上限", { limit, skipped: bvid });
         return;
       }
       queue.push(bvid);
@@ -882,7 +884,7 @@
       if (!shouldRun() || !doc.documentElement) return;
       const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
       if (!win2 || typeof win2.IntersectionObserver !== "function") {
-        for (const card of cards) enqueue(opts.bvidOf(card));
+        for (const card of cards) enqueue(card);
         return;
       }
       if (!observer) {
@@ -891,7 +893,7 @@
             for (const entry of entries) {
               if (!entry.isIntersecting) continue;
               observer?.unobserve(entry.target);
-              enqueue(opts.bvidOf(entry.target));
+              enqueue(entry.target);
             }
           },
           { rootMargin: "200px" }
@@ -1338,6 +1340,15 @@
       for (const tag of info.tags) {
         const hit = whichHit(tag, rules.tags);
         if (hit) return { reason: `标签:${hit}` };
+      }
+      for (const tag of info.tags) {
+        const normTag = lc(tag);
+        for (const line of rules.tags.plainSrc) {
+          const normLine = lc(line);
+          if (normLine.length >= 2 && (normTag.includes(normLine) || normLine.includes(normTag))) {
+            return { reason: `标签:${line}` };
+          }
+        }
       }
     }
     if (info.views != null) {
@@ -2543,7 +2554,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.1</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
