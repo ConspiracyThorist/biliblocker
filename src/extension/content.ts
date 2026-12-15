@@ -52,7 +52,7 @@ let cardActions: ReturnType<typeof installCardActions> | null = null;
 let ups: UpEntry[] = [];
 
 /**
- * 日志落盘：开启「运行日志」后把最近 200 条写进 storage，
+ * 日志落盘：开启「运行日志」后把最近 1000 条写进 storage，
  * 刷新页面也能回看；节流 800ms，避免每条日志都写一次。
  */
 let logFlushTimer = 0;
@@ -365,9 +365,26 @@ function addTag(word: string): void {
   const current = settings.rules ?? DEFAULT_SETTINGS.rules;
   const next = withTagRule(current, w);
   if (next === current) return;
-  applySettings({ rules: next });
+  // 必须带上完整 settings：applySettings 会以 DEFAULT_SETTINGS 为底做合并，
+  // 只传 { rules } 会把阈值、白名单等其它配置短暂重置成默认值。
+  applySettings({ ...settings, rules: next });
   tagRuntime.reapplyAll((tags) => tags.includes(w));
   tagPrefetch?.refresh();
+  try {
+    chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules: next } });
+  } catch {
+    /* 扩展上下文失效时本地已生效 */
+  }
+}
+
+/** 悬停「不看这个」：只屏蔽当前视频（写入 BV 规则，可在规则页移除） */
+function blockVideo(bvid: string): void {
+  const bv = bvid.trim();
+  if (!bv) return;
+  const current = settings.rules ?? DEFAULT_SETTINGS.rules;
+  if (current.bvids.includes(bv)) return;
+  const next = { ...current, bvids: [...current.bvids, bv] };
+  applySettings({ ...settings, rules: next });
   try {
     chrome.runtime.sendMessage({ type: 'PATCH_SETTINGS', patch: { rules: next } });
   } catch {
@@ -390,6 +407,7 @@ cardActions = installCardActions({
     unhideAll();
     scanner?.rescan();
   },
+  onBlockVideo: blockVideo,
   onAddTag: addTag,
   fetchTags: (bvid) =>
     fetchVideoTags(bvid).then((tags) => {
@@ -398,7 +416,7 @@ cardActions = installCardActions({
     }),
 });
 
-// 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 40 次
+// 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 120 次
 tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,

@@ -6,6 +6,7 @@
  */
 import { MODES, modeOf, type HitRecord, type Settings } from './types';
 import { mountPanel, type PanelHandle } from './panel';
+import type { UpEntry } from './ups';
 
 export interface WidgetSettings {
   getEnabled: () => boolean;
@@ -47,6 +48,10 @@ export interface WidgetOptions {
     getCurrent?: () => { title: string; up: string; uid: string } | undefined;
     /** 屏蔽当前视频的 UP */
     onBlockUp?: (uid: string, name: string) => void;
+    /** 本地 UP 库条目 */
+    getUps?: () => UpEntry[];
+    /** 从 UP 库移除一条 */
+    onRemoveUp?: (mid: number) => void;
     getPoolAt?: () => number;
     getPoolError?: () => string | undefined;
   };
@@ -234,10 +239,12 @@ function createWidget(opts: WidgetOptions): {
           poolAt: opts.panel!.getPoolAt?.() ?? 0,
           poolError: opts.panel!.getPoolError?.(),
           current: opts.panel!.getCurrent?.(),
+          ups: opts.panel!.getUps?.(),
         }),
         onPatch: (patch) => opts.panel!.onPatch(patch),
         onAllow: opts.onAllow,
         onBlockUp: opts.panel!.onBlockUp,
+        onRemoveUp: opts.panel!.onRemoveUp,
         onSyncSeed: opts.panel!.onSyncSeed,
         onRefresh: opts.panel!.onRefresh,
         onClose: closeOverlay,

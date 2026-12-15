@@ -429,6 +429,21 @@ function addTag(word: string): void {
   widget?.refresh();
 }
 
+/** 悬停「不看这个」：只屏蔽当前视频（写入 BV 规则，可在规则页移除） */
+function blockVideo(bvid: string): void {
+  const bv = bvid.trim();
+  if (!bv) return;
+  const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+  if (rules.bvids.includes(bv)) return;
+  const next = { ...rules, bvids: [...rules.bvids, bv] };
+  state.settings = { ...state.settings, rules: next };
+  saveSettings({ rules: next });
+  rebuild();
+  unhideAll();
+  scanner?.rescan();
+  widget?.refresh();
+}
+
 tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
@@ -451,6 +466,7 @@ cardActions = installCardActions({
     unhideAll();
     scanner?.rescan();
   },
+  onBlockVideo: blockVideo,
   onAddTag: addTag,
   fetchTags: (bvid) =>
     fetchVideoTags(bvid).then((tags) => {
@@ -530,6 +546,18 @@ function mountUi(): void {
       onBlockUp: (uid, name) => {
         const mid = Number(uid);
         if (Number.isFinite(mid) && mid > 0) addUp(mid, name);
+      },
+      getUps: () => state.ups.entries,
+      onRemoveUp: (mid) => {
+        state.ups = {
+          ...state.ups,
+          entries: state.ups.entries.filter((entry) => entry.mid !== mid),
+          updatedAt: Date.now(),
+        };
+        writeJson(KEYS.ups, state.ups);
+        unhideAll();
+        scanner?.rescan();
+        widget?.refresh();
       },
       getPoolAt: () => state.pool?.updatedAt ?? 0,
       getPoolError: () => state.pool?.error,

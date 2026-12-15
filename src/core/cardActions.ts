@@ -21,6 +21,8 @@ export interface CardActionsOptions {
   /** 从卡片里取 bvid，取不到就返回空串（标签查询就没有） */
   bvidOf: (card: Element) => string;
   onBlockUp: (owner: UpOwner) => void;
+  /** 只屏蔽当前这个视频（写入 BV 规则） */
+  onBlockVideo?: (bvid: string) => void;
   onAddTag: (word: string) => void;
   fetchTags: (bvid: string) => Promise<string[]>;
   /** 悬停多久才弹出来，默认 120ms；太快会误触 */
@@ -113,8 +115,9 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
   const draw = (card: Element): void => {
     const st = opts.settings();
     const owner = st.showCardActions ? opts.ownerOf(card) : undefined;
-    const bvid = st.showCardTags ? opts.bvidOf(card) : '';
-    if (!owner && !bvid) {
+    const actionBvid = st.showCardActions ? opts.bvidOf(card) : '';
+    const tagBvid = st.showCardTags ? opts.bvidOf(card) : '';
+    if (!owner && !actionBvid && !tagBvid) {
       host.style.display = 'none';
       return;
     }
@@ -141,7 +144,29 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
       host.append(row);
     }
 
-    if (bvid) {
+    if (actionBvid && opts.onBlockVideo) {
+      const row = doc.createElement('div');
+      row.className = 'row';
+      if (!owner) {
+        const name = doc.createElement('span');
+        name.className = 'up';
+        name.textContent = actionBvid;
+        row.append(name);
+      }
+      const blockVideo = doc.createElement('button');
+      blockVideo.textContent = '不看这个';
+      blockVideo.title = '不再显示这个视频（按 BV 号屏蔽，可在「规则 → BV 号」移除）';
+      blockVideo.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        opts.onBlockVideo?.(actionBvid);
+        hide();
+      });
+      row.append(blockVideo);
+      host.append(row);
+    }
+
+    if (tagBvid) {
       const tags = doc.createElement('div');
       tags.className = 'tags';
       const tip = doc.createElement('div');
@@ -172,13 +197,13 @@ export function installCardActions(opts: CardActionsOptions): CardActionsHandle 
         }
       };
 
-      const hit = cache.get(bvid);
+      const hit = cache.get(tagBvid);
       if (hit) render(hit);
       else {
         opts
-          .fetchTags(bvid)
+          .fetchTags(tagBvid)
           .then((words) => {
-            cache.set(bvid, words);
+            cache.set(tagBvid, words);
             if (current === card) render(words);
           })
           .catch(() => {

@@ -10,6 +10,7 @@
 import type { HitRecord, Settings } from './types';
 import type { RuleSet } from './rules/rules';
 import type { CommentRules } from './comments';
+import type { UpEntry } from './ups';
 import { buildExport, parseImport } from './rules/import';
 import { KNOWN_BADGES } from './rules/domCard';
 import { PANEL_CSS } from './ui/panelStyles';
@@ -28,6 +29,8 @@ export interface PanelState {
   poolError?: string;
   /** 播放页当前视频（用于「屏蔽此 UP」）；非播放页为空 */
   current?: { title: string; up: string; uid: string };
+  /** 本地 UP 库（整号屏蔽条目） */
+  ups?: UpEntry[];
 }
 
 export interface PanelOptions {
@@ -39,6 +42,8 @@ export interface PanelOptions {
   onAllow: (record: HitRecord) => void;
   /** 屏蔽「正在看的这个 UP」（播放页） */
   onBlockUp?: (uid: string, name: string) => void;
+  /** 从 UP 库移除一条（整号屏蔽撤销） */
+  onRemoveUp?: (mid: number) => void;
   onSyncSeed?: () => void;
   /** 刷新热榜（与同步题库分开：一个拉热榜，一个拉远端题库） */
   onRefresh?: () => void;
@@ -139,7 +144,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.3</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.10.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -359,6 +364,20 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
 
   const renderRules = (st: PanelState): string => {
     const r = st.settings.rules;
+    const ups = st.ups ?? [];
+    const upChips = ups.length
+      ? ups
+          .map(
+            (u) =>
+              `<span class="zbb-chip" title="mid ${u.mid} · ${u.source === 'manual' ? '手动' : '自动发现'}">${esc(
+                u.name || String(u.mid),
+              )}<i data-act="del-up" data-mid="${u.mid}">×</i></span>`,
+          )
+          .join('')
+      : '<span class="zbb-empty">还没有</span>';
+    const upHint = ups.some((u) => u.source === 'auto')
+      ? '<div class="zbb-hint" style="padding:4px 11px 0">自动发现的条目会在下次同步 UP 库时重新出现</div>'
+      : '';
     return `
       <div class="zbb-quick-box">
         ${quickKindRow()}
@@ -370,11 +389,19 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       </div>
       ${group('keywords', '标题关键词', chips(r.keywords, 'keywords'), r.keywords.length)}
       ${group('upNames', 'UP 主名', chips(r.upNames, 'upNames'), r.upNames.length)}
+      ${group('upLib', 'UP 库（整号屏蔽）', upChips + upHint, ups.length)}
       ${group('uids', 'UID', chips(r.uids, 'uids'), r.uids.length)}
       ${group('bvids', 'BV 号', chips(r.bvids, 'bvids'), r.bvids.length)}
       ${group('partitions', '分区', partitionPresets(r.partitions) + chips(r.partitions, 'partitions'), r.partitions.length)}
       ${group('allowKeywords', '白名单', chips(r.allowKeywords, 'allowKeywords'), r.allowKeywords.length)}
       ${group('tags', '标签', chips(r.tags, 'tags'), r.tags.length)}
+      ${group(
+        'matching',
+        '匹配方式',
+        `<div class="zbb-gbody block" style="padding:0">
+          <div class="zbb-row" style="border:0"><span class="label">反绕过模糊匹配 ${q('忽略空格、标点等分隔符后再匹配：「原 神」「原.神」也能拦住')}</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.fuzzyMatch !== false ? 'on' : ''}" data-act="toggle-rule" data-key="fuzzyMatch"></button></div>
+        </div>`,
+      )}
       ${group(
         'thresholds',
         '数值阈值',
@@ -448,7 +475,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? 'on' : ''}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q('鼠标停在卡片左半边时显示「屏蔽此 UP」')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? 'on' : ''}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q('左半边悬停时列出这个视频的标签，点一下加进屏蔽词')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? 'on' : ''}" data-act="toggle" data-key="showCardTags"></button></div>
-        <div class="zbb-row"><div class="label">运行日志 ${q('排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程，最多保留 400 条')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? 'on' : ''}" data-act="toggle" data-key="debugLog"></button></div>
+        <div class="zbb-row"><div class="label">运行日志 ${q('排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? 'on' : ''}" data-act="toggle" data-key="debugLog"></button></div>
         <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
@@ -472,7 +499,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
           <span class="zbb-spacer"></span>
           <button class="zbb-btn sm ghost" data-act="export">导出配置</button>
         </div>
-        <div class="zbb-hint" id="zbb-import-msg">${q('支持 biliHoyoFairy 导出的 JSON；只覆盖规则，不动题库与统计')}</div>
+        <div class="zbb-hint" id="zbb-import-msg">${q('支持本产品导出的配置与 biliHoyoFairy 导出的规则 JSON；只覆盖规则与评论设置，不动题库与统计')}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
       </div>`;
   };
@@ -553,7 +580,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       return;
     }
     if (act === 'toggle-rule') {
-      const key = el.dataset.key as 'hideAd' | 'hideLive';
+      const key = el.dataset.key as 'hideAd' | 'hideLive' | 'fuzzyMatch';
       patchRules({ [key]: !st.settings.rules[key] } as Partial<RuleSet>);
       return;
     }
@@ -572,6 +599,11 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       const list = [...(st.settings.rules[g] as string[])];
       list.splice(i, 1);
       patchRules({ [g]: list } as Partial<RuleSet>);
+      return;
+    }
+    if (act === 'del-up') {
+      const mid = Number(el.dataset.mid);
+      if (Number.isFinite(mid) && mid > 0) opts.onRemoveUp?.(mid);
       return;
     }
     if (act === 'toggle-group') {

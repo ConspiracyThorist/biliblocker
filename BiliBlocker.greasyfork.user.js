@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.9.3
+// @version      0.10.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -572,8 +572,9 @@
     const draw = (card) => {
       const st = opts.settings();
       const owner = st.showCardActions ? opts.ownerOf(card) : void 0;
-      const bvid = st.showCardTags ? opts.bvidOf(card) : "";
-      if (!owner && !bvid) {
+      const actionBvid = st.showCardActions ? opts.bvidOf(card) : "";
+      const tagBvid = st.showCardTags ? opts.bvidOf(card) : "";
+      if (!owner && !actionBvid && !tagBvid) {
         host.style.display = "none";
         return;
       }
@@ -597,7 +598,28 @@
         row.append(name, block);
         host.append(row);
       }
-      if (bvid) {
+      if (actionBvid && opts.onBlockVideo) {
+        const row = doc.createElement("div");
+        row.className = "row";
+        if (!owner) {
+          const name = doc.createElement("span");
+          name.className = "up";
+          name.textContent = actionBvid;
+          row.append(name);
+        }
+        const blockVideo = doc.createElement("button");
+        blockVideo.textContent = "不看这个";
+        blockVideo.title = "不再显示这个视频（按 BV 号屏蔽，可在「规则 → BV 号」移除）";
+        blockVideo.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          opts.onBlockVideo?.(actionBvid);
+          hide();
+        });
+        row.append(blockVideo);
+        host.append(row);
+      }
+      if (tagBvid) {
         const tags = doc.createElement("div");
         tags.className = "tags";
         const tip = doc.createElement("div");
@@ -625,11 +647,11 @@
             tags.append(chip);
           }
         };
-        const hit = cache2.get(bvid);
+        const hit = cache2.get(tagBvid);
         if (hit) render(hit);
         else {
-          opts.fetchTags(bvid).then((words) => {
-            cache2.set(bvid, words);
+          opts.fetchTags(tagBvid).then((words) => {
+            cache2.set(tagBvid, words);
             if (current === card) render(words);
           }).catch(() => {
             if (current === card) {
@@ -2229,6 +2251,79 @@
   function strList(v) {
     return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim() !== "") : [];
   }
+  function numOrZero(v) {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  function boolOr(v, fallback) {
+    return typeof v === "boolean" ? v : fallback;
+  }
+  function parseOwn(config) {
+    const rawRules = config.rules;
+    const rawComments = config.comments;
+    if (!rawRules && !rawComments) {
+      return { ok: false, error: "文件里没有可导入的规则", imported: 0, skipped: [] };
+    }
+    if (rawRules !== void 0 && (typeof rawRules !== "object" || rawRules === null || Array.isArray(rawRules))) {
+      return { ok: false, error: "rules 字段格式不正确", imported: 0, skipped: [] };
+    }
+    if (rawComments !== void 0 && (typeof rawComments !== "object" || rawComments === null || Array.isArray(rawComments))) {
+      return { ok: false, error: "comments 字段格式不正确", imported: 0, skipped: [] };
+    }
+    const patch = {};
+    let imported = 0;
+    if (rawRules) {
+      const b = rawRules.block ?? {};
+      const rules = {
+        keywords: strList(rawRules.keywords),
+        allowKeywords: strList(rawRules.allowKeywords),
+        upNames: strList(rawRules.upNames),
+        uids: strList(rawRules.uids),
+        bvids: strList(rawRules.bvids),
+        tags: strList(rawRules.tags),
+        partitions: strList(rawRules.partitions),
+        allowUids: strList(rawRules.allowUids),
+        badgeKinds: strList(rawRules.badgeKinds),
+        block: {
+          minViews: numOrZero(b.minViews),
+          maxViews: numOrZero(b.maxViews),
+          minLikes: numOrZero(b.minLikes),
+          maxLikes: numOrZero(b.maxLikes),
+          spamLikeRatio: numOrZero(b.spamLikeRatio),
+          spamMinViews: numOrZero(b.spamMinViews) || 10,
+          minDuration: numOrZero(b.minDuration),
+          maxDuration: numOrZero(b.maxDuration)
+        },
+        hideAd: boolOr(rawRules.hideAd, false),
+        hideLive: boolOr(rawRules.hideLive, false),
+        fuzzyMatch: rawRules.fuzzyMatch !== false
+      };
+      patch.rules = rules;
+      imported += rules.keywords.length + rules.allowKeywords.length + rules.upNames.length + rules.uids.length + rules.bvids.length + rules.tags.length + rules.partitions.length + rules.allowUids.length + rules.badgeKinds.length;
+    }
+    if (rawComments) {
+      const cmt = rawComments;
+      const comments = {
+        enabled: boolOr(cmt.enabled, false),
+        keywords: strList(cmt.keywords),
+        userKeywords: strList(cmt.userKeywords),
+        users: strList(cmt.users),
+        minLevel: numOrZero(cmt.minLevel),
+        hideNoFace: boolOr(cmt.hideNoFace, false),
+        hideBot: boolOr(cmt.hideBot, false),
+        hideCallBot: boolOr(cmt.hideCallBot, false),
+        hideAd: boolOr(cmt.hideAd, false),
+        hideCallOnly: boolOr(cmt.hideCallOnly, false),
+        hideEmojiOnly: boolOr(cmt.hideEmojiOnly, false),
+        allowUp: boolOr(cmt.allowUp, true),
+        allowPin: boolOr(cmt.allowPin, true),
+        allowMe: boolOr(cmt.allowMe, true)
+      };
+      patch.comments = comments;
+      imported += comments.keywords.length + comments.userKeywords.length + comments.users.length;
+    }
+    return { ok: true, patch, imported, skipped: [], source: "BiliBlocker" };
+  }
   function parseImport(raw) {
     let json;
     try {
@@ -2240,6 +2335,7 @@
     if (!root || typeof root !== "object" || !root.config) {
       return { ok: false, error: "文件里没有 config 字段，可能不是规则导出文件", imported: 0, skipped: [] };
     }
+    if (root.app === "BiliBlocker") return parseOwn(root.config);
     if (root.app && root.app !== "biliHoyoFairy") {
       return { ok: false, error: `不认识的来源：${root.app}`, imported: 0, skipped: [] };
     }
@@ -2253,6 +2349,7 @@
     const upNames = strList(block.upNames);
     const uids = strList(block.uids);
     const bvids = strList(block.bvids);
+    const tags = strList(block.tags);
     const allowUpAsKw = strList(allow.upNames).map((n) => `up:${n}`);
     const allowKeywords = [...strList(allow.keywords), ...allowUpAsKw];
     const allowUids = strList(allow.uids);
@@ -2262,6 +2359,7 @@
       upNames,
       uids,
       bvids,
+      tags,
       allowKeywords,
       allowUids,
       block: {
@@ -2294,10 +2392,9 @@
       allowPin: cmt.allowPin !== false,
       allowMe: cmt.allowMe !== false
     };
-    if (strList(block.tags).length) skipped.push("视频标签（需要联网取数据，本产品未实现）");
-    if (strList(block.dualTags).length) skipped.push("组合标签（同上）");
+    if (strList(block.dualTags).length) skipped.push("组合标签（需要额外联网维度，本产品未实现）");
     if (strList(block.upBio).length) skipped.push("UP 简介关键词（同上）");
-    const imported = keywords.length + partitions.length + upNames.length + uids.length + bvids.length + allowKeywords.length + allowUids.length + comments.keywords.length + comments.users.length + comments.userKeywords.length;
+    const imported = keywords.length + partitions.length + upNames.length + uids.length + bvids.length + tags.length + allowKeywords.length + allowUids.length + comments.keywords.length + comments.users.length + comments.userKeywords.length;
     return { ok: true, patch: { rules, comments }, imported, skipped, source: root.app };
   }
   function buildExport(settings) {
@@ -2554,7 +2651,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.9.3</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.10.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
@@ -2732,6 +2829,13 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     };
     const renderRules = (st) => {
       const r = st.settings.rules;
+      const ups = st.ups ?? [];
+      const upChips = ups.length ? ups.map(
+        (u) => `<span class="zbb-chip" title="mid ${u.mid} · ${u.source === "manual" ? "手动" : "自动发现"}">${esc(
+          u.name || String(u.mid)
+        )}<i data-act="del-up" data-mid="${u.mid}">×</i></span>`
+      ).join("") : '<span class="zbb-empty">还没有</span>';
+      const upHint = ups.some((u) => u.source === "auto") ? '<div class="zbb-hint" style="padding:4px 11px 0">自动发现的条目会在下次同步 UP 库时重新出现</div>' : "";
       return `
       <div class="zbb-quick-box">
         ${quickKindRow()}
@@ -2743,11 +2847,19 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       </div>
       ${group("keywords", "标题关键词", chips(r.keywords, "keywords"), r.keywords.length)}
       ${group("upNames", "UP 主名", chips(r.upNames, "upNames"), r.upNames.length)}
+      ${group("upLib", "UP 库（整号屏蔽）", upChips + upHint, ups.length)}
       ${group("uids", "UID", chips(r.uids, "uids"), r.uids.length)}
       ${group("bvids", "BV 号", chips(r.bvids, "bvids"), r.bvids.length)}
       ${group("partitions", "分区", partitionPresets(r.partitions) + chips(r.partitions, "partitions"), r.partitions.length)}
       ${group("allowKeywords", "白名单", chips(r.allowKeywords, "allowKeywords"), r.allowKeywords.length)}
       ${group("tags", "标签", chips(r.tags, "tags"), r.tags.length)}
+      ${group(
+        "matching",
+        "匹配方式",
+        `<div class="zbb-gbody block" style="padding:0">
+          <div class="zbb-row" style="border:0"><span class="label">反绕过模糊匹配 ${q("忽略空格、标点等分隔符后再匹配：「原 神」「原.神」也能拦住")}</span><span class="zbb-spacer"></span><button class="zbb-tgl ${r.fuzzyMatch !== false ? "on" : ""}" data-act="toggle-rule" data-key="fuzzyMatch"></button></div>
+        </div>`
+      )}
       ${group(
         "thresholds",
         "数值阈值",
@@ -2814,7 +2926,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片左半边时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q("左半边悬停时列出这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
-        <div class="zbb-row"><div class="label">运行日志 ${q("排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程，最多保留 400 条")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? "on" : ""}" data-act="toggle" data-key="debugLog"></button></div>
+        <div class="zbb-row"><div class="label">运行日志 ${q("排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? "on" : ""}" data-act="toggle" data-key="debugLog"></button></div>
         <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
@@ -2838,7 +2950,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           <span class="zbb-spacer"></span>
           <button class="zbb-btn sm ghost" data-act="export">导出配置</button>
         </div>
-        <div class="zbb-hint" id="zbb-import-msg">${q("支持 biliHoyoFairy 导出的 JSON；只覆盖规则，不动题库与统计")}</div>
+        <div class="zbb-hint" id="zbb-import-msg">${q("支持本产品导出的配置与 biliHoyoFairy 导出的规则 JSON；只覆盖规则与评论设置，不动题库与统计")}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
       </div>`;
     };
@@ -2935,6 +3047,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         const list = [...st.settings.rules[g]];
         list.splice(i, 1);
         patchRules({ [g]: list });
+        return;
+      }
+      if (act === "del-up") {
+        const mid = Number(el.dataset.mid);
+        if (Number.isFinite(mid) && mid > 0) opts.onRemoveUp?.(mid);
         return;
       }
       if (act === "toggle-group") {
@@ -3244,11 +3361,13 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
             poolCount: opts.getPool(),
             poolAt: opts.panel.getPoolAt?.() ?? 0,
             poolError: opts.panel.getPoolError?.(),
-            current: opts.panel.getCurrent?.()
+            current: opts.panel.getCurrent?.(),
+            ups: opts.panel.getUps?.()
           }),
           onPatch: (patch) => opts.panel.onPatch(patch),
           onAllow: opts.onAllow,
           onBlockUp: opts.panel.onBlockUp,
+          onRemoveUp: opts.panel.onRemoveUp,
           onSyncSeed: opts.panel.onSyncSeed,
           onRefresh: opts.panel.onRefresh,
           onClose: closeOverlay
@@ -3947,6 +4066,19 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       scanner?.rescan();
       widget?.refresh();
     }
+    function blockVideo(bvid) {
+      const bv = bvid.trim();
+      if (!bv) return;
+      const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+      if (rules.bvids.includes(bv)) return;
+      const next = { ...rules, bvids: [...rules.bvids, bv] };
+      state.settings = { ...state.settings, rules: next };
+      saveSettings({ rules: next });
+      rebuild();
+      unhideAll();
+      scanner?.rescan();
+      widget?.refresh();
+    }
     tagPrefetch = prefetchTags({
       cardSelector: ".bili-video-card, .feed-card",
       bvidOf: bvidFromCard,
@@ -3968,6 +4100,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         unhideAll();
         scanner?.rescan();
       },
+      onBlockVideo: blockVideo,
       onAddTag: addTag,
       fetchTags: (bvid) => fetchVideoTags(bvid).then((tags) => {
         tagRuntime.remember(bvid, tags);
@@ -4035,6 +4168,18 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         onBlockUp: (uid, name) => {
           const mid = Number(uid);
           if (Number.isFinite(mid) && mid > 0) addUp(mid, name);
+        },
+        getUps: () => state.ups.entries,
+        onRemoveUp: (mid) => {
+          state.ups = {
+            ...state.ups,
+            entries: state.ups.entries.filter((entry) => entry.mid !== mid),
+            updatedAt: Date.now()
+          };
+          writeJson(KEYS.ups, state.ups);
+          unhideAll();
+          scanner?.rescan();
+          widget?.refresh();
         },
         getPoolAt: () => state.pool?.updatedAt ?? 0,
         getPoolError: () => state.pool?.error
