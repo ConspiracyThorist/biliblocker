@@ -5,7 +5,7 @@
  * 所以默认是一枚低存在感的胶囊，hover 才变实；展开后也只给 5 条。
  */
 import { MODES, modeOf, type HitRecord, type Settings } from './types';
-import { mountPanel, type PanelHandle } from './panel';
+import { mountPanel, type PanelHandle, type DevState } from './panel';
 import type { UpEntry } from './ups';
 
 export interface WidgetSettings {
@@ -30,6 +30,8 @@ export interface WidgetOptions {
   onAllow: (record: HitRecord) => void;
   /** 扩展版：在侧边栏打开设置页；油猴版不传，因为设置就在面板里 */
   onOpenSettings?: () => void;
+  /** 隐藏胶囊本身，只允许通过 open() 打开面板（油猴菜单入口在关闭胶囊时用） */
+  hidePill?: boolean;
   /** 油猴版没有弹窗，设置直接放在展开面板里；扩展不传 */
   settings?: WidgetSettings;
   /** 播放页的当前视频（扩展版用：在迷你面板里给一个「屏蔽此 UP」入口） */
@@ -54,6 +56,9 @@ export interface WidgetOptions {
     onRemoveUp?: (mid: number) => void;
     getPoolAt?: () => number;
     getPoolError?: () => string | undefined;
+    /** 开发者选项诊断快照 */
+    getDev?: () => DevState | undefined;
+    onRefreshDev?: () => void;
   };
 }
 
@@ -148,6 +153,7 @@ const STYLE = `
 
 function createWidget(opts: WidgetOptions): {
   refresh: () => void;
+  refreshDev: () => void;
   open: () => void;
   destroy: () => void;
 } {
@@ -161,6 +167,7 @@ function createWidget(opts: WidgetOptions): {
   const pill = root.querySelector('.pill') as HTMLButtonElement;
   const text = root.querySelector('.text') as HTMLElement;
   const panel = root.querySelector('.panel') as HTMLElement;
+  if (opts.hidePill) pill.style.display = 'none';
 
   // ---- 位置：默认右中，可拖动，位置记在 localStorage（两个壳都能用） ----
   const POS_KEY = 'zbb:widget-pos';
@@ -220,7 +227,7 @@ function createWidget(opts: WidgetOptions): {
 
   function closeOverlay(): void {
     overlay.style.display = 'none';
-    pill.style.display = '';
+    pill.style.display = opts.hidePill ? 'none' : '';
     pill.classList.remove('open');
   }
 
@@ -240,6 +247,7 @@ function createWidget(opts: WidgetOptions): {
           poolError: opts.panel!.getPoolError?.(),
           current: opts.panel!.getCurrent?.(),
           ups: opts.panel!.getUps?.(),
+          dev: opts.panel!.getDev?.(),
         }),
         onPatch: (patch) => opts.panel!.onPatch(patch),
         onAllow: opts.onAllow,
@@ -247,6 +255,7 @@ function createWidget(opts: WidgetOptions): {
         onRemoveUp: opts.panel!.onRemoveUp,
         onSyncSeed: opts.panel!.onSyncSeed,
         onRefresh: opts.panel!.onRefresh,
+        onRefreshDev: opts.panel!.onRefreshDev,
         onClose: closeOverlay,
       });
     } else {
@@ -656,6 +665,9 @@ function createWidget(opts: WidgetOptions): {
 
   return {
     refresh,
+    refreshDev: () => {
+      panelHandle?.refreshDev();
+    },
     open: () => {
       if (opts.panel) {
         openOverlay();
@@ -681,12 +693,13 @@ function createWidget(opts: WidgetOptions): {
  */
 export function mountWidget(opts: WidgetOptions): {
   refresh: () => void;
+  refreshDev: () => void;
   open: () => void;
   destroy: () => void;
 } {
   try {
     return createWidget(opts);
   } catch {
-    return { refresh: () => undefined, open: () => undefined, destroy: () => undefined };
+    return { refresh: () => undefined, refreshDev: () => undefined, open: () => undefined, destroy: () => undefined };
   }
 }

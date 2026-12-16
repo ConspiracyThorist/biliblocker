@@ -31,6 +31,27 @@ export interface PanelState {
   current?: { title: string; up: string; uid: string };
   /** 本地 UP 库（整号屏蔽条目） */
   ups?: UpEntry[];
+  /** 开发者选项里的诊断快照（首页推荐流运行时由宿主提供） */
+  dev?: DevState;
+}
+
+export interface DevUnresolvedCard {
+  bvid: string;
+  title: string;
+  state: 'pending' | 'failed';
+}
+
+export interface DevState {
+  unresolved: DevUnresolvedCard[];
+  tag: {
+    cacheSize: number;
+    queueLength: number;
+    active: number;
+    cooldownCount: number;
+    riskStrikes: number;
+    riskRemainingMs: number;
+  };
+  updatedAt: number;
 }
 
 export interface PanelOptions {
@@ -44,6 +65,8 @@ export interface PanelOptions {
   onBlockUp?: (uid: string, name: string) => void;
   /** 从 UP 库移除一条（整号屏蔽撤销） */
   onRemoveUp?: (mid: number) => void;
+  /** 开发者选项：刷新诊断快照 */
+  onRefreshDev?: () => void;
   onSyncSeed?: () => void;
   /** 刷新热榜（与同步题库分开：一个拉热榜，一个拉远端题库） */
   onRefresh?: () => void;
@@ -54,6 +77,8 @@ export interface PanelOptions {
 
 export interface PanelHandle {
   refresh: () => void;
+  /** 只刷新「开发者选项」里的诊断块，不重绘整个设置页（不打断输入） */
+  refreshDev: () => void;
   open: () => void;
   close: () => void;
   isOpen: () => boolean;
@@ -144,7 +169,7 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join('')}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.10.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.11.0</span><span class="zbb-spacer"></span></div>
   `;
   opts.mount.appendChild(root);
 
@@ -153,6 +178,8 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
   /** 记录页的搜索词与来源筛选；面板重渲染时保留 */
   let logQuery = '';
   let logFilter: LogFilter = 'all';
+  /** 开发者选项展开状态：默认收起，重渲染时保留 */
+  let devOpen = false;
 
   /** 实时把「会落到哪条规则」写出来，避免用户点完才发现加错地方 */
   const updatePreview = (): void => {
@@ -327,12 +354,12 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       ? list.map((v, i) => `<span class="zbb-chip">${esc(v)}<i data-act="del" data-group="${group}" data-i="${i}">×</i></span>`).join('')
       : '<span class="zbb-empty">还没有</span>';
 
-  const group = (id: string, name: string, body: string, count?: number): string => `
+  const group = (id: string, name: string, body: string, count?: number, collapsed = false): string => `
     <div class="zbb-group" data-group-box="${id}">
       <div class="zbb-ghead" data-act="toggle-group" data-group="${id}">
-        <span class="gname">${name}</span>${count != null ? `<span class="count">${count}</span>` : ''}<span class="chev">⌄</span>
+        <span class="gname">${name}</span>${count != null ? `<span class="count">${count}</span>` : ''}<span class="chev">${collapsed ? '›' : '⌄'}</span>
       </div>
-      <div class="zbb-gbody" data-group-body="${id}">${body}</div>
+      <div class="zbb-gbody${collapsed ? ' zbb-hidden' : ''}" data-group-body="${id}">${body}</div>
     </div>`;
 
   const numRow = (label: string, key: keyof RuleSet['block'], value: number, unit: string): string => `
@@ -475,8 +502,6 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? 'on' : ''}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q('鼠标停在卡片左半边时显示「屏蔽此 UP」')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? 'on' : ''}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q('左半边悬停时列出这个视频的标签，点一下加进屏蔽词')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? 'on' : ''}" data-act="toggle" data-key="showCardTags"></button></div>
-        <div class="zbb-row"><div class="label">运行日志 ${q('排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? 'on' : ''}" data-act="toggle" data-key="debugLog"></button></div>
-        <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -501,7 +526,50 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         </div>
         <div class="zbb-hint" id="zbb-import-msg">${q('支持本产品导出的配置与 biliHoyoFairy 导出的规则 JSON；只覆盖规则与评论设置，不动题库与统计')}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
-      </div>`;
+      </div>
+      ${group(
+        'dev',
+        '开发者选项',
+        `<div class="zbb-card" style="padding:2px 13px">
+          <div class="zbb-row"><div class="label">运行日志 ${q('排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条')}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? 'on' : ''}" data-act="toggle" data-key="debugLog"></button></div>
+          <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
+        </div>
+        <div class="zbb-card" style="padding:10px 13px"><div id="zbb-dev-state">${renderDev(st)}</div></div>`,
+        undefined,
+        !devOpen,
+      )}`;
+  };
+
+  const renderDev = (st: PanelState): string => {
+    const dev = st.dev;
+    if (!dev) {
+      return `<div class="zbb-hint" style="padding:0">未确定卡片：仅首页推荐流运行时可用（可能尚未开始加载，点右侧刷新） <button class="zbb-btn sm ghost" data-act="refresh-dev">刷新</button></div>`;
+    }
+    const list = dev.unresolved.slice(0, 5);
+    const rows = list.length
+      ? list
+          .map(
+            (u) =>
+              `<div class="zbb-hint" style="padding:2px 0">${u.state === 'pending' ? '等待查询' : '失败重试中'}：${
+                u.title ? esc(u.title) : '（无标题）'
+              } <span class="zbb-num">${esc(u.bvid)}</span></div>`,
+          )
+          .join('') + (dev.unresolved.length > list.length ? `<div class="zbb-hint" style="padding:2px 0">另有 ${dev.unresolved.length - list.length} 张</div>` : '')
+      : '<div class="zbb-hint" style="padding:2px 0">当前没有未确定卡片</div>';
+    const risk =
+      dev.tag.riskRemainingMs > 0
+        ? `熔断中（剩余 ${Math.ceil(dev.tag.riskRemainingMs / 1000)} 秒，第 ${dev.tag.riskStrikes} 次）`
+        : `正常（连续触发 ${dev.tag.riskStrikes} 次）`;
+    const time = new Date(dev.updatedAt).toLocaleTimeString();
+    return `
+      <div class="zbb-row" style="border:0;padding:0 0 4px">
+        <span class="label">未确定卡片</span><span class="zbb-spacer"></span>
+        <span class="zbb-num">${dev.unresolved.length} 张</span>
+        <button class="zbb-btn sm ghost" data-act="refresh-dev" style="margin-left:6px">刷新</button>
+      </div>
+      ${rows}
+      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount}</div>
+      <div class="zbb-hint" style="padding:2px 0 0">风控：${esc(risk)} · 更新于 ${esc(time)}</div>`;
   };
 
   const renderActive = (): void => {
@@ -609,7 +677,12 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
     if (act === 'toggle-group') {
       const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
       body?.classList.toggle('zbb-hidden');
+      if (el.dataset.group === 'dev') devOpen = !body?.classList.contains('zbb-hidden');
       el.querySelector('.chev')!.textContent = body?.classList.contains('zbb-hidden') ? '›' : '⌄';
+      return;
+    }
+    if (act === 'refresh-dev') {
+      opts.onRefreshDev?.();
       return;
     }
     if (act === 'export-logs') {
@@ -748,6 +821,10 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
 
   return {
     refresh: renderActive,
+    refreshDev: () => {
+      const box = root.querySelector('#zbb-dev-state');
+      if (box) box.innerHTML = renderDev(opts.getState());
+    },
     open: () => root.classList.remove('zbb-hidden'),
     close: () => root.classList.add('zbb-hidden'),
     isOpen: () => !root.classList.contains('zbb-hidden'),

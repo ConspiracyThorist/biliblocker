@@ -1,7 +1,8 @@
 import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
 import { bvidFromCard, installCardActions } from '../core/cardActions';
-import { fetchVideoTags } from '../core/tags';
+import { fetchVideoTags, getTagDiagnostics } from '../core/tags';
 import { prefetchTags } from '../core/tagPrefetch';
+import type { DevState } from '../core/panel';
 import { createTagRuntime, withTagRule } from '../core/tagRuntime';
 import { extractCardInfo } from '../core/rules/domCard';
 import { matchCard } from '../core/rules/rules';
@@ -109,6 +110,8 @@ function addUp(mid: number, name: string): void {
 
 let sessionHits = 0;
 let widget: ReturnType<typeof mountWidget> | null = null;
+/** 这个 widget 实例是否是因为「隐藏胶囊、仅从菜单打开」而挂的 */
+let widgetHidePill = false;
 /** 评论区过滤器；配置变更后要 rescan */
 let commentFilter: CommentFilterHandle | null = null;
 
@@ -447,6 +450,7 @@ function blockVideo(bvid: string): void {
 tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
+  titleOf: (card) => extractTitle(card) || '',
   fetchTags: fetchVideoTags,
   onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
   // 没配标签规则就一次都不查，省掉无用请求
@@ -469,9 +473,10 @@ cardActions = installCardActions({
   onBlockVideo: blockVideo,
   onAddTag: addTag,
   fetchTags: (bvid) =>
-    fetchVideoTags(bvid).then((tags) => {
-      tagRuntime.remember(bvid, tags);
-      return tags;
+    fetchVideoTags(bvid).then((result) => {
+      if (!result.ok) throw new Error('标签加载失败');
+      tagRuntime.apply(bvid, result.tags);
+      return result.tags;
     }),
 });
 
@@ -497,19 +502,38 @@ function syncVideoBlocking(): void {
 
 /** 悬浮窗开关：关掉就销毁，打开就重新挂 */
 function syncPill(): void {
-  if (state.settings.showPill === false) {
-    widget?.destroy();
+  const wantPill = state.settings.showPill !== false;
+  // 设置变更导致胶囊显隐变化时重建；菜单打开的隐藏胶囊实例在「继续隐藏」时保留，避免设置面板被打断
+  if (widget && widgetHidePill !== !wantPill) {
+    widget.destroy();
     widget = null;
-    return;
   }
+  if (!wantPill) return;
   mountUi();
 }
 
+/** 开发者选项诊断快照：未确定标签结果的卡片 + 标签取数层状态 */
+function buildDevState(): DevState | undefined {
+  const status = tagPrefetch?.getStatus();
+  if (!status) return undefined;
+  return {
+    unresolved: [
+      ...status.pending.map((u) => ({ ...u, state: 'pending' as const })),
+      ...status.failed.map((u) => ({ ...u, state: 'failed' as const })),
+    ],
+    tag: { ...getTagDiagnostics() },
+    updatedAt: Date.now(),
+  };
+}
+
 /** 油猴没有弹窗，开关和强度直接放在浮窗的展开面板里 */
-function mountUi(): void {
+function mountUi(force = false): void {
   if (widget || !document.documentElement) return;
-  if (state.settings.showPill === false) return;
+  const hidePill = state.settings.showPill === false;
+  if (hidePill && !force) return;
+  widgetHidePill = hidePill;
   widget = mountWidget({
+    hidePill,
     getSession: () => sessionHits,
     getTotal: () => state.stats.total,
     getPool: () => poolEntries().length,
@@ -561,6 +585,10 @@ function mountUi(): void {
       },
       getPoolAt: () => state.pool?.updatedAt ?? 0,
       getPoolError: () => state.pool?.error,
+      getDev: () => buildDevState(),
+      onRefreshDev: () => {
+        widget?.refreshDev();
+      },
     },
   });
 }
@@ -573,13 +601,18 @@ if (isVideoPage(window.location)) {
   installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
 }
 if (document.documentElement) mountUi();
-else document.addEventListener('DOMContentLoaded', mountUi, { once: true });
+else document.addEventListener('DOMContentLoaded', () => mountUi(), { once: true });
 
 if (typeof GM_registerMenuCommand === 'function') {
   GM_registerMenuCommand('打开 BiliBlocker 面板', () => {
-    mountUi();
+    mountUi(true);
     widget?.open();
   });
 }
+
+// 「开发者选项」里的诊断块：面板开着时每 2 秒刷新一次（只改那一个块，不重绘整个设置页）
+window.setInterval(() => {
+  if (!document.hidden) widget?.refreshDev();
+}, 2000);
 
 void refreshHot().then(() => syncSeed()).then(() => syncUps());

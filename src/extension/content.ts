@@ -1,6 +1,7 @@
 import { cardOwner, extractTitle, hideCard, startScanner, unhideAll } from '../core/dom';
 import { bvidFromCard, installCardActions } from '../core/cardActions';
-import { fetchVideoTags } from '../core/tags';
+import { fetchVideoTags, getTagDiagnostics } from '../core/tags';
+import type { DevState } from '../core/panel';
 import { prefetchTags } from '../core/tagPrefetch';
 import { createTagRuntime, withTagRule } from '../core/tagRuntime';
 import { compileComments, DEFAULT_COMMENT_RULES, installCommentFilter, type CommentFilterHandle, type CompiledComments } from '../core/comments';
@@ -410,16 +411,18 @@ cardActions = installCardActions({
   onBlockVideo: blockVideo,
   onAddTag: addTag,
   fetchTags: (bvid) =>
-    fetchVideoTags(bvid).then((tags) => {
-      tagRuntime.remember(bvid, tags);
-      return tags;
+    fetchVideoTags(bvid).then((result) => {
+      if (!result.ok) throw new Error('标签加载失败');
+      tagRuntime.apply(bvid, result.tags);
+      return result.tags;
     }),
 });
 
-// 标签预取：load 之后空闲时才跑，只查视口内卡片，每页上限 120 次
+// 标签预取：load 之后空闲时才跑，只查视口内卡片；没有每页次数上限（限速在 core/tags 取数层）
 tagPrefetch = prefetchTags({
   cardSelector: '.bili-video-card, .feed-card',
   bvidOf: bvidFromCard,
+  titleOf: (card) => extractTitle(card) || '',
   fetchTags: fetchVideoTags,
   onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
   // 没配标签规则就一次都不查，省掉无用请求
@@ -435,6 +438,20 @@ function stopVideoBlocking(): void {
   tagPrefetch?.stop();
   tagPrefetch = null;
   unhideAll();
+}
+
+/** 开发者选项用的诊断快照：当前页面上还没拿到确定标签结果的卡片 + 标签取数层状态 */
+function buildDevState(): DevState | undefined {
+  const status = tagPrefetch?.getStatus();
+  if (!status) return undefined;
+  return {
+    unresolved: [
+      ...status.pending.map((u) => ({ ...u, state: 'pending' as const })),
+      ...status.failed.map((u) => ({ ...u, state: 'failed' as const })),
+    ],
+    tag: { ...getTagDiagnostics() },
+    updatedAt: Date.now(),
+  };
 }
 
 /** 按当前页面与配置决定跑不跑视频屏蔽；后续加开关时只改 allowVideoBlocking */
@@ -512,3 +529,15 @@ function mountUi(): void {
 
 if (document.documentElement) mountUi();
 else document.addEventListener('DOMContentLoaded', mountUi, { once: true });
+
+try {
+  chrome.runtime?.onMessage?.addListener((message: { type?: string }, _sender, sendResponse) => {
+    if (message?.type === 'GET_DEV_STATE') {
+      sendResponse({ ok: true, dev: buildDevState() ?? null });
+      return true;
+    }
+    return false;
+  });
+} catch {
+  /* 最小环境（冒烟测试 / 扩展上下文失效）下没有 onMessage */
+}

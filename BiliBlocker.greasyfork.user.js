@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.10.0
+// @version      0.11.0
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -804,109 +804,210 @@
   var ENDPOINT = "https://api.bilibili.com/x/tag/archive/tags?bvid=";
   var COOLDOWN_MS = 3e4;
   var MAX_TAGS = 60;
+  var CACHE_MAX = 1200;
+  var CONCURRENCY = 2;
+  var GAP_MS = 150;
+  var RISK_CODES = /* @__PURE__ */ new Set([-352, -412, -509, -799]);
+  var RISK_BASE_MS = 2e3;
+  var RISK_MAX_MS = 6e4;
+  var RISK_MAX_STRIKES = 6;
   var cache = /* @__PURE__ */ new Map();
   var inflight = /* @__PURE__ */ new Map();
   var cooldown = /* @__PURE__ */ new Map();
+  var queue = [];
+  var active = 0;
+  var riskStrikes = 0;
+  var riskUntil = 0;
+  var riskTimer = null;
+  var timers = /* @__PURE__ */ new Set();
+  function later(fn, ms) {
+    const t = setTimeout(() => {
+      timers.delete(t);
+      fn();
+    }, ms);
+    timers.add(t);
+  }
+  function riskBlocked() {
+    return Date.now() < riskUntil;
+  }
+  function noteRisk(code) {
+    riskStrikes = Math.min(riskStrikes + 1, RISK_MAX_STRIKES);
+    const pause = Math.min(RISK_MAX_MS, RISK_BASE_MS * 2 ** (riskStrikes - 1));
+    riskUntil = Date.now() + pause;
+    zlog("tag", "风控熔断", { code, strikes: riskStrikes, pauseMs: pause });
+    if (!riskTimer) {
+      riskTimer = setTimeout(() => {
+        riskTimer = null;
+        pump();
+      }, pause + 20);
+      timers.add(riskTimer);
+    }
+  }
+  function noteCode(code) {
+    if (code === 0 && riskStrikes && !riskBlocked()) riskStrikes = 0;
+  }
+  function remember(bvid, tags) {
+    if (cache.size >= CACHE_MAX && !cache.has(bvid)) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== void 0) cache.delete(oldest);
+    }
+    cache.set(bvid, tags);
+  }
   async function request(bvid) {
+    let res;
     try {
-      const res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
+      res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
         credentials: "omit",
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5e3) : void 0
       });
-      if (!res.ok) return null;
-      const json = await res.json();
-      if (json.code !== 0 || !Array.isArray(json.data)) return null;
-      return json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, MAX_TAGS);
     } catch {
-      return null;
+      return { kind: "transient" };
+    }
+    if (res.status === 412) return { kind: "risk", code: -412 };
+    if (!res.ok) return { kind: "transient" };
+    let json;
+    try {
+      json = await res.json();
+    } catch {
+      return { kind: "transient" };
+    }
+    const code = Number(json.code ?? NaN);
+    if (RISK_CODES.has(code)) return { kind: "risk", code };
+    if (code === 0 && Array.isArray(json.data)) {
+      const tags = json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, MAX_TAGS);
+      return { kind: "ok", tags, code };
+    }
+    return { kind: "ok", tags: [], code };
+  }
+  async function runTask(task) {
+    zlog("tag", `fetch ${task.bvid}`);
+    const outcome = await request(task.bvid);
+    if (outcome.kind === "ok") {
+      noteCode(outcome.code);
+      remember(task.bvid, outcome.tags);
+      zlog("tag", `ok ${task.bvid}`, {
+        count: outcome.tags.length,
+        tags: outcome.tags.slice(0, 20),
+        ...outcome.code !== 0 ? { code: outcome.code } : {}
+      });
+      task.resolve({ ok: true, tags: outcome.tags });
+      return;
+    }
+    if (outcome.kind === "risk") {
+      noteRisk(outcome.code);
+      task.resolve({ ok: false, tags: [] });
+      return;
+    }
+    cooldown.set(task.bvid, Date.now() + COOLDOWN_MS);
+    zlog("tag", `fail ${task.bvid}`, { retryAfterMs: COOLDOWN_MS });
+    task.resolve({ ok: false, tags: [] });
+  }
+  function pump() {
+    if (riskBlocked()) {
+      if (!riskTimer) {
+        const wait = Math.max(0, riskUntil - Date.now()) + 20;
+        riskTimer = setTimeout(() => {
+          riskTimer = null;
+          pump();
+        }, wait);
+        timers.add(riskTimer);
+      }
+      return;
+    }
+    while (active < CONCURRENCY && queue.length) {
+      const task = queue.shift();
+      active += 1;
+      void runTask(task).finally(() => {
+        later(() => {
+          active -= 1;
+          pump();
+        }, GAP_MS);
+      });
     }
   }
   function fetchVideoTags(bvid) {
-    if (!bvid) return Promise.resolve([]);
-    const hit = cache.get(bvid);
-    if (hit) return Promise.resolve(hit);
-    const until = cooldown.get(bvid);
-    if (until !== void 0) {
-      if (Date.now() < until) {
-        zlog("tag", `cooldown ${bvid}`);
-        return Promise.resolve([]);
-      }
-      cooldown.delete(bvid);
-    }
+    if (!bvid) return Promise.resolve({ ok: false, tags: [] });
+    if (cache.has(bvid)) return Promise.resolve({ ok: true, tags: cache.get(bvid) });
     const running = inflight.get(bvid);
     if (running) return running;
-    zlog("tag", `fetch ${bvid}`);
-    const task = request(bvid).then((tags) => {
-      if (tags) {
-        cache.set(bvid, tags);
-        zlog("tag", `ok ${bvid}`, { count: tags.length, tags: tags.slice(0, 20) });
-        return tags;
-      }
-      cooldown.set(bvid, Date.now() + COOLDOWN_MS);
-      zlog("tag", `fail ${bvid}`);
-      return [];
-    }).finally(() => {
-      inflight.delete(bvid);
+    if (riskBlocked()) return Promise.resolve({ ok: false, tags: [] });
+    const until = cooldown.get(bvid);
+    if (until !== void 0) {
+      if (Date.now() < until) return Promise.resolve({ ok: false, tags: [] });
+      cooldown.delete(bvid);
+    }
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
     });
-    inflight.set(bvid, task);
-    return task;
+    inflight.set(bvid, promise);
+    queue.push({
+      bvid,
+      resolve: (result) => {
+        inflight.delete(bvid);
+        resolve(result);
+      }
+    });
+    pump();
+    return promise;
+  }
+  function getTagDiagnostics() {
+    const now = Date.now();
+    let cooldownCount = 0;
+    for (const until of cooldown.values()) if (until > now) cooldownCount += 1;
+    return {
+      cacheSize: cache.size,
+      queueLength: queue.length,
+      active,
+      cooldownCount,
+      riskStrikes,
+      riskRemainingMs: Math.max(0, riskUntil - now)
+    };
   }
 
   // src/core/tagPrefetch.ts
-  var MAX_ATTEMPTS = 2;
   function prefetchTags(opts) {
     const doc = opts.doc ?? document;
     const win2 = doc.defaultView;
-    const limit = opts.limit ?? 120;
-    const concurrency = opts.concurrency ?? 2;
-    const gapMs = opts.gapMs ?? 150;
+    const scanIntervalMs = opts.scanIntervalMs ?? 2e3;
     const done = /* @__PURE__ */ new Set();
-    const attempts = /* @__PURE__ */ new Map();
-    const queue = [];
-    let active = 0;
+    const pending = /* @__PURE__ */ new Set();
+    const pendingInfo = /* @__PURE__ */ new Map();
+    const failed = /* @__PURE__ */ new Map();
     let started = false;
     let stopped = false;
-    const shouldRun = () => !stopped && (opts.enabled ? opts.enabled() : true);
-    const pump = () => {
-      if (!shouldRun()) return;
-      while (active < concurrency && queue.length) {
-        const bvid = queue.shift();
-        active += 1;
-        opts.fetchTags(bvid).then((tags) => {
-          if (stopped) return;
-          if (tags.length > 0) {
-            done.add(bvid);
-            opts.onTags(bvid, tags);
-            return;
-          }
-          const n = (attempts.get(bvid) ?? 0) + 1;
-          attempts.set(bvid, n);
-          if (n < MAX_ATTEMPTS) queue.push(bvid);
-        }).catch(() => void 0).finally(() => {
-          setTimeout(() => {
-            active -= 1;
-            pump();
-          }, gapMs);
-        });
-      }
-    };
-    const enqueue = (card) => {
-      const bvid = opts.bvidOf(card);
-      if (stopped || !bvid || done.has(bvid) || queue.includes(bvid)) return;
-      if (card.closest('[data-zbb="1"]')) return;
-      if (done.size >= limit) {
-        zlog("tag", "prefetch 已达上限", { limit, skipped: bvid });
-        return;
-      }
-      queue.push(bvid);
-      pump();
-    };
+    let timer = null;
     let observer = null;
+    const shouldRun = () => !stopped && (opts.enabled ? opts.enabled() : true);
+    const fetchCard = (card) => {
+      if (stopped || !shouldRun()) return;
+      if (card.closest('[data-zbb="1"]')) return;
+      const bvid = opts.bvidOf(card);
+      if (!bvid || done.has(bvid) || pending.has(bvid)) return;
+      pending.add(bvid);
+      const title = (opts.titleOf?.(card) ?? "").slice(0, 60);
+      pendingInfo.set(bvid, { bvid, title });
+      opts.fetchTags(bvid).then((result) => {
+        pending.delete(bvid);
+        pendingInfo.delete(bvid);
+        if (stopped || !result.ok) {
+          if (!stopped && !result.ok) failed.set(bvid, { bvid, title });
+          return;
+        }
+        failed.delete(bvid);
+        done.add(bvid);
+        if (result.tags.length) opts.onTags(bvid, result.tags);
+      }).catch(() => {
+        pending.delete(bvid);
+        pendingInfo.delete(bvid);
+        failed.set(bvid, { bvid, title });
+      });
+    };
     const scan = () => {
       if (!shouldRun() || !doc.documentElement) return;
       const cards = Array.from(doc.querySelectorAll(opts.cardSelector));
       if (!win2 || typeof win2.IntersectionObserver !== "function") {
-        for (const card of cards) enqueue(card);
+        for (const card of cards) fetchCard(card);
         return;
       }
       if (!observer) {
@@ -915,7 +1016,7 @@
             for (const entry of entries) {
               if (!entry.isIntersecting) continue;
               observer?.unobserve(entry.target);
-              enqueue(entry.target);
+              fetchCard(entry.target);
             }
           },
           { rootMargin: "200px" }
@@ -923,14 +1024,12 @@
       }
       for (const card of cards) observer.observe(card);
     };
-    let loop = false;
     const ensureLoop = () => {
-      if (loop || stopped) return;
-      loop = true;
-      setInterval(() => {
+      if (timer || stopped) return;
+      timer = setInterval(() => {
         if (stopped || doc.hidden) return;
         scan();
-      }, 2e3);
+      }, scanIntervalMs);
     };
     const start = () => {
       if (started || stopped || !doc.documentElement) return;
@@ -944,7 +1043,7 @@
       ensureLoop();
     };
     const scheduleStart = () => {
-      const idle = win2?.requestIdleCallback;
+      const idle = win2 && win2.requestIdleCallback || null;
       if (idle) idle(start, { timeout: 2500 });
       setTimeout(start, 2e3);
     };
@@ -956,9 +1055,17 @@
     return {
       start,
       refresh,
+      getStatus: () => {
+        const pendingList = [...pendingInfo.values()];
+        const failedList = [...failed.values()].filter((x) => !pendingInfo.has(x.bvid));
+        return { done: done.size, pending: pendingList, failed: failedList };
+      },
       stop: () => {
         stopped = true;
+        if (timer) clearInterval(timer);
+        timer = null;
         observer?.disconnect();
+        observer = null;
       }
     };
   }
@@ -1444,11 +1551,9 @@
     };
     return {
       tagsOf: (bvid) => bvid ? cache2.get(bvid) ?? [] : [],
-      remember: (bvid, tags) => {
-        if (bvid) cache2.set(bvid, tags);
-      },
       apply: (bvid, tags) => {
         if (!bvid) return;
+        if (!tags.length) return;
         cache2.set(bvid, tags);
         judge(bvid, tags);
       },
@@ -1904,10 +2009,10 @@
     return out;
   }
   function createSettingsStore(io, defaults, now = () => Date.now()) {
-    let queue = Promise.resolve();
+    let queue2 = Promise.resolve();
     function serialize(fn) {
-      const next = queue.then(fn, fn);
-      queue = next.catch(() => void 0);
+      const next = queue2.then(fn, fn);
+      queue2 = next.catch(() => void 0);
       return next;
     }
     async function read() {
@@ -1959,16 +2064,16 @@
   function installCommentImagePreload(opts) {
     const doc = opts.doc ?? document;
     const limit = opts.maxConcurrent ?? 2;
-    let active = 0;
-    const queue = [];
-    const pump = () => {
-      while (active < limit && queue.length) {
-        const url = queue.shift();
-        active += 1;
+    let active2 = 0;
+    const queue2 = [];
+    const pump2 = () => {
+      while (active2 < limit && queue2.length) {
+        const url = queue2.shift();
+        active2 += 1;
         const img = new Image();
         const done = () => {
-          active -= 1;
-          pump();
+          active2 -= 1;
+          pump2();
         };
         img.onload = done;
         img.onerror = done;
@@ -1980,8 +2085,8 @@
       if (PRELOADED.has(url)) return;
       if (PRELOADED.size >= MAX_REMEMBER) PRELOADED.clear();
       PRELOADED.add(url);
-      queue.push(url);
-      pump();
+      queue2.push(url);
+      pump2();
     };
     const io = typeof IntersectionObserver === "function" ? new IntersectionObserver(
       (entries) => {
@@ -2039,7 +2144,7 @@
     return () => {
       io?.disconnect();
       roots.clear();
-      queue.length = 0;
+      queue2.length = 0;
     };
   }
 
@@ -2651,12 +2756,13 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ${TABS.map((t) => `<button data-tab="${t.id}">${t.icon}${t.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.10.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.11.0</span><span class="zbb-spacer"></span></div>
   `;
     opts.mount.appendChild(root);
     let quickKind = "auto";
     let logQuery = "";
     let logFilter = "all";
+    let devOpen = false;
     const updatePreview = () => {
       const box = root.querySelector("#zbb-quick-preview");
       const input = root.querySelector("#zbb-quick-input");
@@ -2687,10 +2793,10 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       event.preventDefault();
       root.querySelector('[data-act="quick-add"]')?.click();
     });
-    let active = "overview";
+    let active2 = "overview";
     const pane = (id) => root.querySelector(`[data-pane="${id}"]`);
     const setTab = (id) => {
-      active = id;
+      active2 = id;
       root.querySelectorAll(".zbb-seg button").forEach((b) => {
         b.classList.toggle("on", b.dataset.tab === id);
       });
@@ -2798,12 +2904,12 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       ).join("")}</div>`;
     };
     const chips = (list, group2) => list.length ? list.map((v, i) => `<span class="zbb-chip">${esc(v)}<i data-act="del" data-group="${group2}" data-i="${i}">×</i></span>`).join("") : '<span class="zbb-empty">还没有</span>';
-    const group = (id, name, body, count) => `
+    const group = (id, name, body, count, collapsed = false) => `
     <div class="zbb-group" data-group-box="${id}">
       <div class="zbb-ghead" data-act="toggle-group" data-group="${id}">
-        <span class="gname">${name}</span>${count != null ? `<span class="count">${count}</span>` : ""}<span class="chev">⌄</span>
+        <span class="gname">${name}</span>${count != null ? `<span class="count">${count}</span>` : ""}<span class="chev">${collapsed ? "›" : "⌄"}</span>
       </div>
-      <div class="zbb-gbody" data-group-body="${id}">${body}</div>
+      <div class="zbb-gbody${collapsed ? " zbb-hidden" : ""}" data-group-body="${id}">${body}</div>
     </div>`;
     const numRow = (label, key, value, unit) => `
     <div class="zbb-row"><span class="label">${label}</span><span class="zbb-spacer"></span>
@@ -2926,8 +3032,6 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         <div class="zbb-row"><div class="label">右下角悬浮窗</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showPill !== false ? "on" : ""}" data-act="toggle" data-key="showPill"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停按钮 ${q("鼠标停在卡片左半边时显示「屏蔽此 UP」")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardActions !== false ? "on" : ""}" data-act="toggle" data-key="showCardActions"></button></div>
         <div class="zbb-row"><div class="label">卡片悬停标签 ${q("左半边悬停时列出这个视频的标签，点一下加进屏蔽词")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.showCardTags !== false ? "on" : ""}" data-act="toggle" data-key="showCardTags"></button></div>
-        <div class="zbb-row"><div class="label">运行日志 ${q("排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? "on" : ""}" data-act="toggle" data-key="debugLog"></button></div>
-        <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
       </div>
       <div class="zbb-sect"><h4>题库同步</h4></div>
       <div class="zbb-card" style="padding:2px 13px">
@@ -2952,7 +3056,39 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         </div>
         <div class="zbb-hint" id="zbb-import-msg">${q("支持本产品导出的配置与 biliHoyoFairy 导出的规则 JSON；只覆盖规则与评论设置，不动题库与统计")}</div>
         <input type="file" id="zbb-import-file" accept="application/json,.json" class="zbb-hidden">
-      </div>`;
+      </div>
+      ${group(
+        "dev",
+        "开发者选项",
+        `<div class="zbb-card" style="padding:2px 13px">
+          <div class="zbb-row"><div class="label">运行日志 ${q("排查「这条为什么没拦」时打开：记录规则、标签拉取与判定过程；内存保留 2000 条，落盘 1000 条")}</div><span class="zbb-spacer"></span><button class="zbb-tgl ${s.debugLog ? "on" : ""}" data-act="toggle" data-key="debugLog"></button></div>
+          <div class="zbb-row"><div class="label">导出运行日志</div><span class="zbb-spacer"></span><button class="zbb-btn sm ghost" data-act="export-logs">导出</button></div>
+        </div>
+        <div class="zbb-card" style="padding:10px 13px"><div id="zbb-dev-state">${renderDev(st)}</div></div>`,
+        void 0,
+        !devOpen
+      )}`;
+    };
+    const renderDev = (st) => {
+      const dev = st.dev;
+      if (!dev) {
+        return `<div class="zbb-hint" style="padding:0">未确定卡片：仅首页推荐流运行时可用（可能尚未开始加载，点右侧刷新） <button class="zbb-btn sm ghost" data-act="refresh-dev">刷新</button></div>`;
+      }
+      const list = dev.unresolved.slice(0, 5);
+      const rows = list.length ? list.map(
+        (u) => `<div class="zbb-hint" style="padding:2px 0">${u.state === "pending" ? "等待查询" : "失败重试中"}：${u.title ? esc(u.title) : "（无标题）"} <span class="zbb-num">${esc(u.bvid)}</span></div>`
+      ).join("") + (dev.unresolved.length > list.length ? `<div class="zbb-hint" style="padding:2px 0">另有 ${dev.unresolved.length - list.length} 张</div>` : "") : '<div class="zbb-hint" style="padding:2px 0">当前没有未确定卡片</div>';
+      const risk = dev.tag.riskRemainingMs > 0 ? `熔断中（剩余 ${Math.ceil(dev.tag.riskRemainingMs / 1e3)} 秒，第 ${dev.tag.riskStrikes} 次）` : `正常（连续触发 ${dev.tag.riskStrikes} 次）`;
+      const time = new Date(dev.updatedAt).toLocaleTimeString();
+      return `
+      <div class="zbb-row" style="border:0;padding:0 0 4px">
+        <span class="label">未确定卡片</span><span class="zbb-spacer"></span>
+        <span class="zbb-num">${dev.unresolved.length} 张</span>
+        <button class="zbb-btn sm ghost" data-act="refresh-dev" style="margin-left:6px">刷新</button>
+      </div>
+      ${rows}
+      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount}</div>
+      <div class="zbb-hint" style="padding:2px 0 0">风控：${esc(risk)} · 更新于 ${esc(time)}</div>`;
     };
     const renderActive = () => {
       const st = opts.getState();
@@ -2960,8 +3096,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       const stateText = root.querySelector(".zbb-state-t");
       dot?.classList.toggle("off", !st.settings.enabled);
       if (stateText) stateText.textContent = st.settings.enabled ? "运行中" : "已暂停";
-      const html = active === "overview" ? renderOverview(st) : active === "log" ? renderLog(st) : active === "rules" ? renderRules(st) : renderSettings(st);
-      pane(active).innerHTML = html;
+      const html = active2 === "overview" ? renderOverview(st) : active2 === "log" ? renderLog(st) : active2 === "rules" ? renderRules(st) : renderSettings(st);
+      pane(active2).innerHTML = html;
     };
     root.addEventListener("click", (event) => {
       const seg = event.target.closest(".zbb-seg button");
@@ -3057,7 +3193,12 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       if (act === "toggle-group") {
         const body = root.querySelector(`[data-group-body="${el.dataset.group}"]`);
         body?.classList.toggle("zbb-hidden");
+        if (el.dataset.group === "dev") devOpen = !body?.classList.contains("zbb-hidden");
         el.querySelector(".chev").textContent = body?.classList.contains("zbb-hidden") ? "›" : "⌄";
+        return;
+      }
+      if (act === "refresh-dev") {
+        opts.onRefreshDev?.();
         return;
       }
       if (act === "export-logs") {
@@ -3190,6 +3331,10 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     setTab("overview");
     return {
       refresh: renderActive,
+      refreshDev: () => {
+        const box = root.querySelector("#zbb-dev-state");
+        if (box) box.innerHTML = renderDev(opts.getState());
+      },
       open: () => root.classList.remove("zbb-hidden"),
       close: () => root.classList.add("zbb-hidden"),
       isOpen: () => !root.classList.contains("zbb-hidden"),
@@ -3296,6 +3441,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     const pill = root.querySelector(".pill");
     const text = root.querySelector(".text");
     const panel = root.querySelector(".panel");
+    if (opts.hidePill) pill.style.display = "none";
     const POS_KEY = "zbb:widget-pos";
     const clamp2 = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
     const applyPos = (x, y) => {
@@ -3344,7 +3490,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     let panelHandle = null;
     function closeOverlay() {
       overlay.style.display = "none";
-      pill.style.display = "";
+      pill.style.display = opts.hidePill ? "none" : "";
       pill.classList.remove("open");
     }
     function openOverlay() {
@@ -3362,7 +3508,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
             poolAt: opts.panel.getPoolAt?.() ?? 0,
             poolError: opts.panel.getPoolError?.(),
             current: opts.panel.getCurrent?.(),
-            ups: opts.panel.getUps?.()
+            ups: opts.panel.getUps?.(),
+            dev: opts.panel.getDev?.()
           }),
           onPatch: (patch) => opts.panel.onPatch(patch),
           onAllow: opts.onAllow,
@@ -3370,6 +3517,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           onRemoveUp: opts.panel.onRemoveUp,
           onSyncSeed: opts.panel.onSyncSeed,
           onRefresh: opts.panel.onRefresh,
+          onRefreshDev: opts.panel.onRefreshDev,
           onClose: closeOverlay
         });
       } else {
@@ -3715,6 +3863,9 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     refresh();
     return {
       refresh,
+      refreshDev: () => {
+        panelHandle?.refreshDev();
+      },
       open: () => {
         if (opts.panel) {
           openOverlay();
@@ -3737,7 +3888,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     try {
       return createWidget(opts);
     } catch {
-      return { refresh: () => void 0, open: () => void 0, destroy: () => void 0 };
+      return { refresh: () => void 0, refreshDev: () => void 0, open: () => void 0, destroy: () => void 0 };
     }
   }
 
@@ -3796,6 +3947,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
   }
   var sessionHits = 0;
   var widget = null;
+  var widgetHidePill = false;
   var commentFilter = null;
   function currentVideo() {
     if (!/\/(video|bangumi)\//.test(location.pathname)) return void 0;
@@ -4082,6 +4234,7 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     tagPrefetch = prefetchTags({
       cardSelector: ".bili-video-card, .feed-card",
       bvidOf: bvidFromCard,
+      titleOf: (card) => extractTitle(card) || "",
       fetchTags: fetchVideoTags,
       onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
       // 没配标签规则就一次都不查，省掉无用请求
@@ -4102,9 +4255,10 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
       },
       onBlockVideo: blockVideo,
       onAddTag: addTag,
-      fetchTags: (bvid) => fetchVideoTags(bvid).then((tags) => {
-        tagRuntime.remember(bvid, tags);
-        return tags;
+      fetchTags: (bvid) => fetchVideoTags(bvid).then((result) => {
+        if (!result.ok) throw new Error("标签加载失败");
+        tagRuntime.apply(bvid, result.tags);
+        return result.tags;
       })
     });
   }
@@ -4122,17 +4276,33 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     else stopVideoBlocking();
   }
   function syncPill() {
-    if (state.settings.showPill === false) {
-      widget?.destroy();
+    const wantPill = state.settings.showPill !== false;
+    if (widget && widgetHidePill !== !wantPill) {
+      widget.destroy();
       widget = null;
-      return;
     }
+    if (!wantPill) return;
     mountUi();
   }
-  function mountUi() {
+  function buildDevState() {
+    const status = tagPrefetch?.getStatus();
+    if (!status) return void 0;
+    return {
+      unresolved: [
+        ...status.pending.map((u) => ({ ...u, state: "pending" })),
+        ...status.failed.map((u) => ({ ...u, state: "failed" }))
+      ],
+      tag: { ...getTagDiagnostics() },
+      updatedAt: Date.now()
+    };
+  }
+  function mountUi(force = false) {
     if (widget || !document.documentElement) return;
-    if (state.settings.showPill === false) return;
+    const hidePill = state.settings.showPill === false;
+    if (hidePill && !force) return;
+    widgetHidePill = hidePill;
     widget = mountWidget({
+      hidePill,
       getSession: () => sessionHits,
       getTotal: () => state.stats.total,
       getPool: () => poolEntries().length,
@@ -4182,7 +4352,11 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
           widget?.refresh();
         },
         getPoolAt: () => state.pool?.updatedAt ?? 0,
-        getPoolError: () => state.pool?.error
+        getPoolError: () => state.pool?.error,
+        getDev: () => buildDevState(),
+        onRefreshDev: () => {
+          widget?.refreshDev();
+        }
       }
     });
   }
@@ -4193,12 +4367,15 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
     installCommentImagePreload({ enabled: () => state.settings.preloadCommentImages !== false });
   }
   if (document.documentElement) mountUi();
-  else document.addEventListener("DOMContentLoaded", mountUi, { once: true });
+  else document.addEventListener("DOMContentLoaded", () => mountUi(), { once: true });
   if (typeof GM_registerMenuCommand === "function") {
     GM_registerMenuCommand("打开 BiliBlocker 面板", () => {
-      mountUi();
+      mountUi(true);
       widget?.open();
     });
   }
+  window.setInterval(() => {
+    if (!document.hidden) widget?.refreshDev();
+  }, 2e3);
   void refreshHot().then(() => syncSeed()).then(() => syncUps());
 })();

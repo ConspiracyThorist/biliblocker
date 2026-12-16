@@ -24,8 +24,6 @@ export interface TagRuntimeOptions {
 
 export interface TagRuntime {
   tagsOf: (bvid: string) => string[];
-  /** 记下某个视频的标签（预取/悬停都会调用） */
-  remember: (bvid: string, tags: string[]) => void;
   /** 收下标签后，对页面上同一个 bvid 的卡片补一次判定 */
   apply: (bvid: string, tags: string[]) => void;
   /** 设置面板改了标签规则后，把已经缓存过的标签重判一遍 */
@@ -63,11 +61,9 @@ export function createTagRuntime(opts: TagRuntimeOptions): TagRuntime {
 
   return {
     tagsOf: (bvid) => (bvid ? (cache.get(bvid) ?? []) : []),
-    remember: (bvid, tags) => {
-      if (bvid) cache.set(bvid, tags);
-    },
     apply: (bvid, tags) => {
       if (!bvid) return;
+      if (!tags.length) return;
       cache.set(bvid, tags);
       judge(bvid, tags);
     },

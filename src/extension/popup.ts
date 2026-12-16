@@ -2,7 +2,7 @@
  * 扩展弹窗：只负责取数据 + 装配统一面板。
  * 面板本身在 core/panel.ts，与油猴浮层共用同一套 DOM/CSS。
  */
-import { mountPanel } from '../core/panel';
+import { mountPanel, type DevState } from '../core/panel';
 import { unwrapSettings } from '../core/store';
 import { DEFAULT_SETTINGS, KEYS, type HitRecord, type HotPool, type Settings, type Stats } from '../core/types';
 import type { UpEntry } from '../core/ups';
@@ -12,6 +12,7 @@ let records: HitRecord[] = [];
 let pool: HotPool | null = null;
 let total = 0;
 let ups: UpEntry[] = [];
+let dev: DevState | undefined;
 
 const root = document.getElementById('root');
 if (!root) throw new Error('popup 缺少挂载点');
@@ -27,6 +28,7 @@ const panel = mountPanel({
     poolAt: pool?.updatedAt ?? 0,
     poolError: pool?.error,
     ups,
+    dev,
   }),
   onPatch: (patch) => {
     void (async () => {
@@ -64,8 +66,36 @@ const panel = mountPanel({
       panel.refresh();
     })();
   },
+  onRefreshDev: () => {
+    void refreshDev();
+  },
   onClose: () => window.close(),
 });
+
+/** 向当前标签页的内容脚本要一份诊断快照（仅首页推荐流运行时才有） */
+async function refreshDev(): Promise<void> {
+  try {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    // 正常从侧边栏/弹窗打开时，活动标签就是 B 站；但 popup 自己作为标签打开（测试/调试）时，
+    // 活动标签会是扩展页，兜底找一个 B 站标签页。
+    const isBili = (t: chrome.tabs.Tab | undefined): boolean =>
+      !!t && /^https?:\/\/([^/]+\.)?bilibili\.com\//.test(t.url ?? '');
+    let tab = active;
+    if (!isBili(tab)) {
+      const [bili] = await chrome.tabs.query({ url: '*://*.bilibili.com/*' });
+      tab = bili ?? active;
+    }
+    if (!tab?.id) return;
+    const res = (await chrome.tabs.sendMessage(tab.id, { type: 'GET_DEV_STATE' })) as
+      | { ok?: boolean; dev?: DevState | null }
+      | undefined;
+    if (!res?.ok) return;
+    dev = res.dev ?? undefined;
+    panel.refreshDev();
+  } catch {
+    /* 当前页不是 B 站页面，或内容脚本还没注入 */
+  }
+}
 
 async function readState(): Promise<void> {
   const data = await chrome.storage.local.get({
@@ -94,3 +124,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 void readState();
+void refreshDev();
+window.setInterval(() => {
+  if (!document.hidden) void refreshDev();
+}, 2000);
