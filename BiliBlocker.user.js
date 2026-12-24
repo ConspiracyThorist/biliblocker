@@ -2,7 +2,7 @@
 // @name         BiliBlocker — B站推荐流屏蔽器
 // @name:en      BiliBlocker — Bilibili Feed Blocker
 // @namespace    biliblocker
-// @version      0.11.0
+// @version      0.11.1
 // @description  拦截搬运知乎热榜的 B 站视频（渲染前删除，无留白），并按关键词/UP/分区/数值规则过滤推荐流与评论区
 // @description:en Block Bilibili feed videos that copy Zhihu hot-list questions, plus rule-based filtering of feeds and comments
 // @author       ConspiracyThorist
@@ -168,7 +168,7 @@ ${e.detail??""}`.toLowerCase().includes(o):!0}function Un(e){let t=e.mount.owner
       ${On.map(u=>`<button data-tab="${u.id}">${u.icon}${u.name}</button>`).join("")}
     </div>
     <div class="zbb-body"><div data-pane="overview"></div><div data-pane="log" class="zbb-hidden"></div><div data-pane="rules" class="zbb-hidden"></div><div data-pane="settings" class="zbb-hidden"></div></div>
-    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.11.0</span><span class="zbb-spacer"></span></div>
+    <div class="zbb-foot"><span class="zbb-num">BiliBlocker v0.11.1</span><span class="zbb-spacer"></span></div>
   `,e.mount.appendChild(n);let o="auto",r="",i="all",s=!1,a=()=>{let u=n.querySelector("#zbb-quick-preview"),d=n.querySelector("#zbb-quick-input");if(!u||!d)return;if(d.style.height="auto",d.style.height=`${Math.min(d.scrollHeight,96)}px`,!d.value.trim()){u.textContent="";return}let{hits:x,skipped:w}=kt(d.value,o),g=x.slice(0,5).map(c=>`${c.value} → ${$n(c.target)}`);x.length>5&&g.push(`共 ${x.length} 条`),w.length&&g.push(`${w.length} 条没认出来`),u.textContent=g.join(`
 `)};n.addEventListener("input",u=>{let d=u.target.id;d==="zbb-quick-input"&&a(),d==="zbb-log-q"&&(r=u.target.value,P())}),n.addEventListener("keydown",u=>{u.target.id==="zbb-quick-input"&&(u.key!=="Enter"||u.shiftKey||(u.preventDefault(),n.querySelector('[data-act="quick-add"]')?.click()))});let l="overview",p=u=>n.querySelector(`[data-pane="${u}"]`),h=u=>{l=u,n.querySelectorAll(".zbb-seg button").forEach(d=>{d.classList.toggle("on",d.dataset.tab===u)});for(let d of On)p(d.id).classList.toggle("zbb-hidden",d.id!==u);ne()},v=u=>{let d=e.getState();e.onPatch({rules:{...d.settings.rules,...u}})},T=u=>{let d=e.getState();e.onPatch({comments:{...d.settings.comments,...u}})},f=u=>{let d={zhihu:0,rule:0,other:0};for(let z of u.records)d[St(z)]+=1;let x=Math.max(1,d.zhihu+d.rule+d.other),w=z=>`${Math.round(z/x*100)}%`,g=u.records.slice(0,3),c=u.current;return`
       ${c?`<div class="zbb-card" style="border-color:var(--pink-line)">
