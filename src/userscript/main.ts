@@ -398,6 +398,7 @@ function startVideoBlocking(): void {
     });
   },
 });
+}
 
 // ---- 卡片悬停操作（与扩展同一套 core/cardActions）----
 /** 标签运行时：按 bvid 缓存标签，命中规则就隐藏卡片（与扩展版共用） */
@@ -479,8 +480,6 @@ cardActions = installCardActions({
       return result.tags;
     }),
 });
-
-}
 
 function stopVideoBlocking(): void {
   scanner?.stop();

@@ -50,6 +50,13 @@ export interface DevState {
     cooldownCount: number;
     riskStrikes: number;
     riskRemainingMs: number;
+    fallbackHits: number;
+    lastFailure?: {
+      bvid: string;
+      source: 'primary' | 'fallback';
+      reason: string;
+      code?: number;
+    };
   };
   updatedAt: number;
 }
@@ -560,6 +567,12 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
       dev.tag.riskRemainingMs > 0
         ? `熔断中（剩余 ${Math.ceil(dev.tag.riskRemainingMs / 1000)} 秒，第 ${dev.tag.riskStrikes} 次）`
         : `正常（连续触发 ${dev.tag.riskStrikes} 次）`;
+    const failure = dev.tag.lastFailure;
+    const failureText = failure
+      ? ` · 最近失败：${failure.source === 'fallback' ? '兜底源' : '主源'} ${failure.reason}${
+          failure.code !== undefined ? `（${failure.code}）` : ''
+        } ${failure.bvid}`
+      : '';
     const time = new Date(dev.updatedAt).toLocaleTimeString();
     return `
       <div class="zbb-row" style="border:0;padding:0 0 4px">
@@ -568,7 +581,8 @@ export function mountPanel(opts: PanelOptions): PanelHandle {
         <button class="zbb-btn sm ghost" data-act="refresh-dev" style="margin-left:6px">刷新</button>
       </div>
       ${rows}
-      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount}</div>
+      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount} · 兜底成功 ${dev.tag.fallbackHits}</div>
+      ${failureText ? `<div class="zbb-hint" style="padding:2px 0 0">${esc(failureText)}</div>` : ''}
       <div class="zbb-hint" style="padding:2px 0 0">风控：${esc(risk)} · 更新于 ${esc(time)}</div>`;
   };
 

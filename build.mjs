@@ -3,11 +3,9 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createZip } from './tools/lib/zip.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, 'dist');
-const extDir = join(dist, 'extension');
 
 const VERSION = '0.11.0';
 
@@ -82,13 +80,11 @@ function kb(bytes) {
 }
 
 async function main() {
+  // 当前阶段只维护油猴版：Chrome 扩展壳（src/extension）暂时冻结，
+  // 不构建扩展目录，也不打 BiliBlocker.zip。
   await rm(dist, { recursive: true, force: true });
-  await mkdir(extDir, { recursive: true });
+  await mkdir(dist, { recursive: true });
 
-  bundle(join(root, 'src/extension/background.ts'), join(extDir, 'background.js'));
-  bundle(join(root, 'src/extension/content.ts'), join(extDir, 'content.js'));
-  bundle(join(root, 'src/extension/page.ts'), join(extDir, 'page.js'));
-  bundle(join(root, 'src/extension/popup.ts'), join(extDir, 'popup.js'));
   bundle(join(root, 'src/userscript/main.ts'), join(dist, 'BiliBlocker.user.js'), [
     `--banner:js=${banner}`,
   ]);
@@ -100,24 +96,20 @@ async function main() {
     false,
   );
 
-  await cp(join(root, 'manifest.json'), join(extDir, 'manifest.json'));
-  await cp(join(root, 'src/extension/popup.html'), join(extDir, 'popup.html'));
-  await cp(join(root, 'src/extension/popup.css'), join(extDir, 'popup.css'));
-  await cp(join(root, 'assets/icons'), join(extDir, 'icons'), { recursive: true });
-
-  // 油猴脚本不做 Release 附件，直接作为仓库里的文件供人取用，
-  // 所以额外在仓库根目录留一份（dist/ 是构建产物，不入库）
+  // dist/ 不入库，仓库根目录保留可直接取用的两份油猴脚本，构建时一起同步
   await cp(join(dist, 'BiliBlocker.user.js'), join(root, 'BiliBlocker.user.js'));
+  await cp(
+    join(dist, 'BiliBlocker.greasyfork.user.js'),
+    join(root, 'BiliBlocker.greasyfork.user.js'),
+  );
 
-  const zip = await createZip(extDir, join(dist, 'BiliBlocker.zip'));
   const userJs = await stat(join(dist, 'BiliBlocker.user.js'));
   const gfJs = await stat(join(dist, 'BiliBlocker.greasyfork.user.js'));
 
   console.log('构建完成');
-  console.log(`  扩展目录    dist/extension  (${zip.fileCount} 个文件)`);
-  console.log(`  扩展压缩包  dist/BiliBlocker.zip  ${kb(zip.size)}`);
   console.log(`  油猴脚本    dist/BiliBlocker.user.js  ${kb(userJs.size)}（压缩，直接安装）`);
   console.log(`  脚本市场版  dist/BiliBlocker.greasyfork.user.js  ${kb(gfJs.size)}（未压缩，源码可读）`);
+  console.log('  已同步根目录 BiliBlocker.user.js 与 BiliBlocker.greasyfork.user.js');
 }
 
 main().catch((err) => {

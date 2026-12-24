@@ -8,6 +8,8 @@
  *  - B 站风控码（-352 / -412 / -509 / -799，或 HTTP 412）触发**全局熔断**：
  *    暂停所有标签请求并指数退避（2s → … → 60s），恢复正常后再放行队列
  *  - 全局队列：并发 2、请求之间 150ms 间隔；同一 bvid 并发只发一次（in-flight 合并）
+ *  - 双源兜底：主源（x/tag/archive/tags）瞬时失败时，再试第二源
+ *    （x/web-interface/view/detail/tag）；风控码 / HTTP 412 直接熔断，不走第二源
  *  - 5 秒超时
  *
  * 注意：这里没有「每页最多请求 N 次」的上限——请求量由实际浏览的卡片数决定。
@@ -15,7 +17,23 @@
 
 import { zlog } from './log';
 
-const ENDPOINT = 'https://api.bilibili.com/x/tag/archive/tags?bvid=';
+type SourceName = 'primary' | 'fallback';
+
+interface TagSource {
+  name: SourceName;
+  url: (bvid: string) => string;
+}
+
+const SOURCES: TagSource[] = [
+  {
+    name: 'primary',
+    url: (bvid) => `https://api.bilibili.com/x/tag/archive/tags?bvid=${encodeURIComponent(bvid)}`,
+  },
+  {
+    name: 'fallback',
+    url: (bvid) => `https://api.bilibili.com/x/web-interface/view/detail/tag?bvid=${encodeURIComponent(bvid)}`,
+  },
+];
 const COOLDOWN_MS = 30_000;
 const MAX_TAGS = 60;
 const CACHE_MAX = 1200;
@@ -39,17 +57,27 @@ export interface TagDiagnostics {
   cooldownCount: number;
   riskStrikes: number;
   riskRemainingMs: number;
+  /** 第二源兜底成功过的次数 */
+  fallbackHits: number;
+  /** 最近一次两个来源都失败时的上下文 */
+  lastFailure?: {
+    bvid: string;
+    source: SourceName;
+    reason: string;
+    code?: number;
+  };
 }
 
 interface Task {
   bvid: string;
+  sourceIndex: number;
   resolve: (result: TagResult) => void;
 }
 
 type Attempt =
   | { kind: 'ok'; tags: string[]; code: number }
   | { kind: 'risk'; code: number }
-  | { kind: 'transient' };
+  | { kind: 'transient'; reason: string; code?: number };
 
 /** 成功结果（含空数组） */
 const cache = new Map<string, string[]>();
@@ -68,6 +96,8 @@ let riskUntil = 0;
 let riskTimer: ReturnType<typeof setTimeout> | null = null;
 /** 测试用：所有排队/间隔定时器，reset 时清掉 */
 const timers = new Set<ReturnType<typeof setTimeout>>();
+let fallbackHits = 0;
+let lastFailure: TagDiagnostics['lastFailure'];
 
 function later(fn: () => void, ms: number): void {
   const t = setTimeout(() => {
@@ -81,11 +111,11 @@ function riskBlocked(): boolean {
   return Date.now() < riskUntil;
 }
 
-function noteRisk(code: number): void {
+function noteRisk(code: number, source: SourceName): void {
   riskStrikes = Math.min(riskStrikes + 1, RISK_MAX_STRIKES);
   const pause = Math.min(RISK_MAX_MS, RISK_BASE_MS * 2 ** (riskStrikes - 1));
   riskUntil = Date.now() + pause;
-  zlog('tag', '风控熔断', { code, strikes: riskStrikes, pauseMs: pause });
+  zlog('tag', '风控熔断', { code, source, strikes: riskStrikes, pauseMs: pause });
   if (!riskTimer) {
     riskTimer = setTimeout(() => {
       riskTimer = null;
@@ -107,47 +137,52 @@ function remember(bvid: string, tags: string[]): void {
   cache.set(bvid, tags);
 }
 
-async function request(bvid: string): Promise<Attempt> {
+async function request(bvid: string, source: TagSource): Promise<Attempt> {
   let res: Response;
   try {
-    res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
+    res = await fetch(source.url(bvid), {
       credentials: 'omit',
       signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined,
     });
   } catch {
-    return { kind: 'transient' };
+    return { kind: 'transient', reason: 'network' };
   }
   // B 站风控有时直接返回 HTTP 412
   if (res.status === 412) return { kind: 'risk', code: -412 };
-  if (!res.ok) return { kind: 'transient' };
+  if (!res.ok) return { kind: 'transient', reason: `http ${res.status}`, code: res.status };
 
   let json: { code?: number; data?: Array<{ tag_name?: string }> };
   try {
     json = (await res.json()) as typeof json;
   } catch {
-    return { kind: 'transient' };
+    return { kind: 'transient', reason: 'parse' };
   }
 
   const code = Number(json.code ?? NaN);
   if (RISK_CODES.has(code)) return { kind: 'risk', code };
-  if (code === 0 && Array.isArray(json.data)) {
+  if (code === 0) {
+    if (!Array.isArray(json.data)) return { kind: 'transient', reason: 'shape', code };
     const tags = json.data
       .map((t) => String(t.tag_name ?? '').trim())
       .filter(Boolean)
       .slice(0, MAX_TAGS);
     return { kind: 'ok', tags, code };
   }
-  // 非风控业务码：按确定结果处理（与原插件一致），下次不再重复查
-  return { kind: 'ok', tags: [], code };
+  // 非风控业务码不能当成「确定没标签」，否则一次临时错误会被永久缓存成空结果
+  return { kind: 'transient', reason: 'code', code: Number.isFinite(code) ? code : undefined };
 }
 
 async function runTask(task: Task): Promise<void> {
-  zlog('tag', `fetch ${task.bvid}`);
-  const outcome = await request(task.bvid);
+  const source = SOURCES[task.sourceIndex];
+  zlog('tag', `fetch ${task.bvid}`, { source: source.name });
+  const outcome = await request(task.bvid, source);
   if (outcome.kind === 'ok') {
     noteCode(outcome.code);
     remember(task.bvid, outcome.tags);
+    if (source.name === 'fallback') fallbackHits += 1;
+    lastFailure = undefined;
     zlog('tag', `ok ${task.bvid}`, {
+      source: source.name,
       count: outcome.tags.length,
       tags: outcome.tags.slice(0, 20),
       ...(outcome.code !== 0 ? { code: outcome.code } : {}),
@@ -156,12 +191,33 @@ async function runTask(task: Task): Promise<void> {
     return;
   }
   if (outcome.kind === 'risk') {
-    noteRisk(outcome.code);
+    noteRisk(outcome.code, source.name);
     task.resolve({ ok: false, tags: [] });
     return;
   }
+  if (task.sourceIndex + 1 < SOURCES.length) {
+    zlog('tag', `retry ${task.bvid}`, {
+      source: source.name,
+      reason: outcome.reason,
+      ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+    });
+    // 放回队列头部、按原有间隔重新调度，仍受并发/熔断约束
+    queue.unshift({ ...task, sourceIndex: task.sourceIndex + 1 });
+    return;
+  }
   cooldown.set(task.bvid, Date.now() + COOLDOWN_MS);
-  zlog('tag', `fail ${task.bvid}`, { retryAfterMs: COOLDOWN_MS });
+  lastFailure = {
+    bvid: task.bvid,
+    source: source.name,
+    reason: outcome.reason,
+    ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+  };
+  zlog('tag', `fail ${task.bvid}`, {
+    source: source.name,
+    reason: outcome.reason,
+    ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+    retryAfterMs: COOLDOWN_MS,
+  });
   task.resolve({ ok: false, tags: [] });
 }
 
@@ -218,6 +274,7 @@ export function fetchVideoTags(bvid: string): Promise<TagResult> {
   // 任务完成时先清 in-flight，再兑现 promise
   queue.push({
     bvid,
+    sourceIndex: 0,
     resolve: (result) => {
       inflight.delete(bvid);
       resolve(result);
@@ -236,6 +293,8 @@ export function resetTagCache(): void {
   riskStrikes = 0;
   riskUntil = 0;
   active = 0;
+  fallbackHits = 0;
+  lastFailure = undefined;
   for (const t of timers) clearTimeout(t);
   timers.clear();
   riskTimer = null;
@@ -253,5 +312,7 @@ export function getTagDiagnostics(): TagDiagnostics {
     cooldownCount,
     riskStrikes,
     riskRemainingMs: Math.max(0, riskUntil - now),
+    fallbackHits,
+    ...(lastFailure ? { lastFailure: { ...lastFailure } } : {}),
   };
 }

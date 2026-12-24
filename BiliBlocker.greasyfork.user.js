@@ -607,16 +607,16 @@
           name.textContent = actionBvid;
           row.append(name);
         }
-        const blockVideo = doc.createElement("button");
-        blockVideo.textContent = "不看这个";
-        blockVideo.title = "不再显示这个视频（按 BV 号屏蔽，可在「规则 → BV 号」移除）";
-        blockVideo.addEventListener("click", (event) => {
+        const blockVideo2 = doc.createElement("button");
+        blockVideo2.textContent = "不看这个";
+        blockVideo2.title = "不再显示这个视频（按 BV 号屏蔽，可在「规则 → BV 号」移除）";
+        blockVideo2.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
           opts.onBlockVideo?.(actionBvid);
           hide();
         });
-        row.append(blockVideo);
+        row.append(blockVideo2);
         host.append(row);
       }
       if (tagBvid) {
@@ -801,7 +801,16 @@
   }
 
   // src/core/tags.ts
-  var ENDPOINT = "https://api.bilibili.com/x/tag/archive/tags?bvid=";
+  var SOURCES = [
+    {
+      name: "primary",
+      url: (bvid) => `https://api.bilibili.com/x/tag/archive/tags?bvid=${encodeURIComponent(bvid)}`
+    },
+    {
+      name: "fallback",
+      url: (bvid) => `https://api.bilibili.com/x/web-interface/view/detail/tag?bvid=${encodeURIComponent(bvid)}`
+    }
+  ];
   var COOLDOWN_MS = 3e4;
   var MAX_TAGS = 60;
   var CACHE_MAX = 1200;
@@ -820,6 +829,8 @@
   var riskUntil = 0;
   var riskTimer = null;
   var timers = /* @__PURE__ */ new Set();
+  var fallbackHits = 0;
+  var lastFailure;
   function later(fn, ms) {
     const t = setTimeout(() => {
       timers.delete(t);
@@ -830,11 +841,11 @@
   function riskBlocked() {
     return Date.now() < riskUntil;
   }
-  function noteRisk(code) {
+  function noteRisk(code, source) {
     riskStrikes = Math.min(riskStrikes + 1, RISK_MAX_STRIKES);
     const pause = Math.min(RISK_MAX_MS, RISK_BASE_MS * 2 ** (riskStrikes - 1));
     riskUntil = Date.now() + pause;
-    zlog("tag", "风控熔断", { code, strikes: riskStrikes, pauseMs: pause });
+    zlog("tag", "风控熔断", { code, source, strikes: riskStrikes, pauseMs: pause });
     if (!riskTimer) {
       riskTimer = setTimeout(() => {
         riskTimer = null;
@@ -853,39 +864,44 @@
     }
     cache.set(bvid, tags);
   }
-  async function request(bvid) {
+  async function request(bvid, source) {
     let res;
     try {
-      res = await fetch(`${ENDPOINT}${encodeURIComponent(bvid)}`, {
+      res = await fetch(source.url(bvid), {
         credentials: "omit",
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5e3) : void 0
       });
     } catch {
-      return { kind: "transient" };
+      return { kind: "transient", reason: "network" };
     }
     if (res.status === 412) return { kind: "risk", code: -412 };
-    if (!res.ok) return { kind: "transient" };
+    if (!res.ok) return { kind: "transient", reason: `http ${res.status}`, code: res.status };
     let json;
     try {
       json = await res.json();
     } catch {
-      return { kind: "transient" };
+      return { kind: "transient", reason: "parse" };
     }
     const code = Number(json.code ?? NaN);
     if (RISK_CODES.has(code)) return { kind: "risk", code };
-    if (code === 0 && Array.isArray(json.data)) {
+    if (code === 0) {
+      if (!Array.isArray(json.data)) return { kind: "transient", reason: "shape", code };
       const tags = json.data.map((t) => String(t.tag_name ?? "").trim()).filter(Boolean).slice(0, MAX_TAGS);
       return { kind: "ok", tags, code };
     }
-    return { kind: "ok", tags: [], code };
+    return { kind: "transient", reason: "code", code: Number.isFinite(code) ? code : void 0 };
   }
   async function runTask(task) {
-    zlog("tag", `fetch ${task.bvid}`);
-    const outcome = await request(task.bvid);
+    const source = SOURCES[task.sourceIndex];
+    zlog("tag", `fetch ${task.bvid}`, { source: source.name });
+    const outcome = await request(task.bvid, source);
     if (outcome.kind === "ok") {
       noteCode(outcome.code);
       remember(task.bvid, outcome.tags);
+      if (source.name === "fallback") fallbackHits += 1;
+      lastFailure = void 0;
       zlog("tag", `ok ${task.bvid}`, {
+        source: source.name,
         count: outcome.tags.length,
         tags: outcome.tags.slice(0, 20),
         ...outcome.code !== 0 ? { code: outcome.code } : {}
@@ -894,12 +910,32 @@
       return;
     }
     if (outcome.kind === "risk") {
-      noteRisk(outcome.code);
+      noteRisk(outcome.code, source.name);
       task.resolve({ ok: false, tags: [] });
       return;
     }
+    if (task.sourceIndex + 1 < SOURCES.length) {
+      zlog("tag", `retry ${task.bvid}`, {
+        source: source.name,
+        reason: outcome.reason,
+        ...outcome.code !== void 0 ? { code: outcome.code } : {}
+      });
+      queue.unshift({ ...task, sourceIndex: task.sourceIndex + 1 });
+      return;
+    }
     cooldown.set(task.bvid, Date.now() + COOLDOWN_MS);
-    zlog("tag", `fail ${task.bvid}`, { retryAfterMs: COOLDOWN_MS });
+    lastFailure = {
+      bvid: task.bvid,
+      source: source.name,
+      reason: outcome.reason,
+      ...outcome.code !== void 0 ? { code: outcome.code } : {}
+    };
+    zlog("tag", `fail ${task.bvid}`, {
+      source: source.name,
+      reason: outcome.reason,
+      ...outcome.code !== void 0 ? { code: outcome.code } : {},
+      retryAfterMs: COOLDOWN_MS
+    });
     task.resolve({ ok: false, tags: [] });
   }
   function pump() {
@@ -943,6 +979,7 @@
     inflight.set(bvid, promise);
     queue.push({
       bvid,
+      sourceIndex: 0,
       resolve: (result) => {
         inflight.delete(bvid);
         resolve(result);
@@ -961,7 +998,9 @@
       active,
       cooldownCount,
       riskStrikes,
-      riskRemainingMs: Math.max(0, riskUntil - now)
+      riskRemainingMs: Math.max(0, riskUntil - now),
+      fallbackHits,
+      ...lastFailure ? { lastFailure: { ...lastFailure } } : {}
     };
   }
 
@@ -3079,6 +3118,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         (u) => `<div class="zbb-hint" style="padding:2px 0">${u.state === "pending" ? "等待查询" : "失败重试中"}：${u.title ? esc(u.title) : "（无标题）"} <span class="zbb-num">${esc(u.bvid)}</span></div>`
       ).join("") + (dev.unresolved.length > list.length ? `<div class="zbb-hint" style="padding:2px 0">另有 ${dev.unresolved.length - list.length} 张</div>` : "") : '<div class="zbb-hint" style="padding:2px 0">当前没有未确定卡片</div>';
       const risk = dev.tag.riskRemainingMs > 0 ? `熔断中（剩余 ${Math.ceil(dev.tag.riskRemainingMs / 1e3)} 秒，第 ${dev.tag.riskStrikes} 次）` : `正常（连续触发 ${dev.tag.riskStrikes} 次）`;
+      const failure = dev.tag.lastFailure;
+      const failureText = failure ? ` · 最近失败：${failure.source === "fallback" ? "兜底源" : "主源"} ${failure.reason}${failure.code !== void 0 ? `（${failure.code}）` : ""} ${failure.bvid}` : "";
       const time = new Date(dev.updatedAt).toLocaleTimeString();
       return `
       <div class="zbb-row" style="border:0;padding:0 0 4px">
@@ -3087,7 +3128,8 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         <button class="zbb-btn sm ghost" data-act="refresh-dev" style="margin-left:6px">刷新</button>
       </div>
       ${rows}
-      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount}</div>
+      <div class="zbb-hint" style="padding:4px 0 0">标签取数：缓存 ${dev.tag.cacheSize} 条 · 队列 ${dev.tag.queueLength} · 进行中 ${dev.tag.active} · 冷却 ${dev.tag.cooldownCount} · 兜底成功 ${dev.tag.fallbackHits}</div>
+      ${failureText ? `<div class="zbb-hint" style="padding:2px 0 0">${esc(failureText)}</div>` : ""}
       <div class="zbb-hint" style="padding:2px 0 0">风控：${esc(risk)} · 更新于 ${esc(time)}</div>`;
     };
     const renderActive = () => {
@@ -4191,77 +4233,77 @@ ${rec.detail ?? ""}`.toLowerCase().includes(q);
         });
       }
     });
-    const tagRuntime = createTagRuntime({
-      getRules: () => state.rules,
-      record: (title, reason) => addRecord({
-        biliTitle: title,
-        zhihuTitle: "",
-        score: 1,
-        reason: "rule",
-        detail: reason,
-        layer: "dom",
-        at: Date.now()
-      })
-    });
-    function addTag(word) {
-      const w = word.trim();
-      if (!w) return;
-      const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-      const next = withTagRule(rules, w);
-      if (next === rules) return;
-      state.settings = { ...state.settings, rules: next };
-      saveSettings({ rules: next });
-      rebuild();
-      tagRuntime.reapplyAll((tags) => tags.includes(w));
-      tagPrefetch?.refresh();
-      unhideAll();
-      scanner?.rescan();
-      widget?.refresh();
-    }
-    function blockVideo(bvid) {
-      const bv = bvid.trim();
-      if (!bv) return;
-      const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
-      if (rules.bvids.includes(bv)) return;
-      const next = { ...rules, bvids: [...rules.bvids, bv] };
-      state.settings = { ...state.settings, rules: next };
-      saveSettings({ rules: next });
-      rebuild();
-      unhideAll();
-      scanner?.rescan();
-      widget?.refresh();
-    }
-    tagPrefetch = prefetchTags({
-      cardSelector: ".bili-video-card, .feed-card",
-      bvidOf: bvidFromCard,
-      titleOf: (card) => extractTitle(card) || "",
-      fetchTags: fetchVideoTags,
-      onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
-      // 没配标签规则就一次都不查，省掉无用请求
-      enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0
-    });
-    cardActions = installCardActions({
-      cardSelector: ".bili-video-card, .feed-card",
-      settings: () => ({
-        showCardActions: state.settings.showCardActions !== false,
-        showCardTags: state.settings.showCardTags !== false
-      }),
-      ownerOf: cardOwner,
-      bvidOf: bvidFromCard,
-      onBlockUp: (owner) => {
-        addUp(owner.mid, owner.name);
-        unhideAll();
-        scanner?.rescan();
-      },
-      onBlockVideo: blockVideo,
-      onAddTag: addTag,
-      fetchTags: (bvid) => fetchVideoTags(bvid).then((result) => {
-        if (!result.ok) throw new Error("标签加载失败");
-        tagRuntime.apply(bvid, result.tags);
-        return result.tags;
-      })
-    });
   }
+  var tagRuntime = createTagRuntime({
+    getRules: () => state.rules,
+    record: (title, reason) => addRecord({
+      biliTitle: title,
+      zhihuTitle: "",
+      score: 1,
+      reason: "rule",
+      detail: reason,
+      layer: "dom",
+      at: Date.now()
+    })
+  });
+  function addTag(word) {
+    const w = word.trim();
+    if (!w) return;
+    const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+    const next = withTagRule(rules, w);
+    if (next === rules) return;
+    state.settings = { ...state.settings, rules: next };
+    saveSettings({ rules: next });
+    rebuild();
+    tagRuntime.reapplyAll((tags) => tags.includes(w));
+    tagPrefetch?.refresh();
+    unhideAll();
+    scanner?.rescan();
+    widget?.refresh();
+  }
+  function blockVideo(bvid) {
+    const bv = bvid.trim();
+    if (!bv) return;
+    const rules = state.settings.rules ?? DEFAULT_SETTINGS.rules;
+    if (rules.bvids.includes(bv)) return;
+    const next = { ...rules, bvids: [...rules.bvids, bv] };
+    state.settings = { ...state.settings, rules: next };
+    saveSettings({ rules: next });
+    rebuild();
+    unhideAll();
+    scanner?.rescan();
+    widget?.refresh();
+  }
+  tagPrefetch = prefetchTags({
+    cardSelector: ".bili-video-card, .feed-card",
+    bvidOf: bvidFromCard,
+    titleOf: (card) => extractTitle(card) || "",
+    fetchTags: fetchVideoTags,
+    onTags: (bvid, tags) => tagRuntime.apply(bvid, tags),
+    // 没配标签规则就一次都不查，省掉无用请求
+    enabled: () => (state.settings.rules ?? DEFAULT_SETTINGS.rules).tags.length > 0
+  });
+  cardActions = installCardActions({
+    cardSelector: ".bili-video-card, .feed-card",
+    settings: () => ({
+      showCardActions: state.settings.showCardActions !== false,
+      showCardTags: state.settings.showCardTags !== false
+    }),
+    ownerOf: cardOwner,
+    bvidOf: bvidFromCard,
+    onBlockUp: (owner) => {
+      addUp(owner.mid, owner.name);
+      unhideAll();
+      scanner?.rescan();
+    },
+    onBlockVideo: blockVideo,
+    onAddTag: addTag,
+    fetchTags: (bvid) => fetchVideoTags(bvid).then((result) => {
+      if (!result.ok) throw new Error("标签加载失败");
+      tagRuntime.apply(bvid, result.tags);
+      return result.tags;
+    })
+  });
   function stopVideoBlocking() {
     scanner?.stop();
     scanner = null;

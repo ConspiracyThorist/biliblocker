@@ -4,7 +4,7 @@
 
 ```
 src/core/          与宿主无关：归一、相似度、判定、JSON 剪枝、fetch hook、DOM 扫描、规则、评论、面板、预加载
-src/extension/     Chrome MV3 壳：background（单写者）/ content / page(MAIN world) / popup
+src/extension/     Chrome MV3 壳（暂停构建与发布，源码保留）：background / content / page / popup
 src/userscript/    油猴壳：同一套 core，GM_* 适配
 ```
 
@@ -51,14 +51,24 @@ src/userscript/    油猴壳：同一套 core，GM_* 适配
 - 补扫：2s 一次，标签页不可见时跳过，60s 后停止
 - 配置变更：`unhideAll()` + `rescan()`，删掉规则后卡片会当场恢复
 
+## 标签取数
+
+- 统一在 `src/core/tags.ts`：全局队列并发 2、间隔 150ms，同一 bvid 的并发请求合并；
+  成功结果（含空标签数组）缓存 1200 条；瞬时失败 30 秒冷却后由后续扫描重试
+- 双源兜底：主源 `x/tag/archive/tags` 瞬时失败时尝试 `x/web-interface/view/detail/tag`，
+  第二源仍走同一队列与间隔；两个来源都不携带 cookie
+- 风控码（-352 / -412 / -509 / -799）或 HTTP 412 触发全局指数退避熔断（2s → 60s），
+  不调用第二源
+
 ## 构建
 
 ```bash
 npm run build
 ```
 
-esbuild CLI 打包（`--minify`），产物：
-`dist/extension/*` → `dist/BiliBlocker.zip`、`dist/BiliBlocker.user.js`，并在仓库根留一份 user.js 供直接安装。
+当前只打包油猴版：esbuild CLI 打包（压缩版 `--minify` + 脚本市场未压缩版），产物：
+`dist/BiliBlocker.user.js`、`dist/BiliBlocker.greasyfork.user.js`，并同步到仓库根目录供直接安装。
+Chrome 扩展壳（`src/extension/`）暂停构建，不再产出 `dist/BiliBlocker.zip`。
 
 ## 移植说明
 

@@ -22,21 +22,22 @@ jobs:
       - name: 类型检查
         run: npm run typecheck
 
-      - name: 构建两端产物
+      - name: 构建油猴产物
         run: npm run build
 
       - name: 产物自检
         run: |
-          # 版本号必须与 manifest 一致，否则装了扩展的用户收不到更新
+          # 当前只发布油猴版：package.json 与两份油猴产物的 @version 必须一致
           mkdir -p dist
           node -e "
             const fs = require('fs');
             const pkg = require('./package.json');
-            const mf = require('./manifest.json');
-            const us = fs.readFileSync('dist/BiliBlocker.user.js', 'utf8');
-            const ver = (us.match(/@version\s+(\S+)/) || [])[1];
-            const ok = pkg.version === mf.version && mf.version === ver;
-            console.log('package', pkg.version, '| manifest', mf.version, '| userscript', ver);
+            const read = (f) => fs.readFileSync(f, 'utf8');
+            const verOf = (s) => (s.match(/@version\s+(\S+)/) || [])[1];
+            const us = verOf(read('dist/BiliBlocker.user.js'));
+            const gf = verOf(read('dist/BiliBlocker.greasyfork.user.js'));
+            const ok = pkg.version === us && us === gf;
+            console.log('package', pkg.version, '| userscript', us, '| greasyfork', gf);
             if (!ok) { console.error('版本号不一致'); process.exit(1); }
           "
 

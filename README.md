@@ -8,7 +8,10 @@
 **B 站推荐流屏蔽器。** 在推荐数据抵达页面之前把它删掉——不是事后遮住，所以没有留白、没有闪烁。
 两件事同时做：**拦截搬运知乎热榜的视频**，以及**按你自己的规则过滤推荐流与评论区**。
 
-提供 Chrome 扩展与油猴脚本两种形态，共用同一套内核（`src/core/`）。
+> **当前版本状态（2026-12-24 起）**：暂时只维护油猴脚本版本；Chrome 扩展版暂停开发与发布，
+> 扩展源码仍保留在仓库中。
+
+提供油猴脚本版本（Chrome 扩展壳暂未更新），共用同一套内核（`src/core/`）。
 
 ## 界面
 
@@ -26,7 +29,7 @@
 - **白名单优先**：标题 / UP / 分区 / UID 命中白名单永不屏蔽
 - **一次点击**：卡片上「不看这个」（按 BV 只隐藏当前视频）与「屏蔽此 UP」、播放页「屏蔽此 UP」、记录里「放行」
 - **UP 库管理**：规则页列出自动发现与手动拉黑的条目，可单条移除
-- **双端一致**：扩展与油猴共用面板、规则、存储层
+- **共用内核**：油猴壳与保留的扩展壳共用面板、规则、存储层
 
 > **作用范围**：视频屏蔽（规则 / 搬运 / 角标 / 标签 / 悬停按钮）默认**只在首页推荐流**运行，
 > 不会给搜索、空间、热门、播放页的相关推荐增加扫描开销；评论区过滤只在播放页安装。
@@ -34,7 +37,7 @@
 
 ## 安装
 
-### 油猴（Tampermonkey）
+### 油猴（Tampermonkey，当前唯一发布形态）
 
 前置：浏览器装好 **Tampermonkey**（或 Violentmonkey）。Chrome / Edge 需要在 `chrome://extensions`
 打开「开发者模式」，并允许用户脚本运行，否则脚本不会执行。
@@ -51,6 +54,8 @@
 > [BiliBlocker.greasyfork.user.js](./BiliBlocker.greasyfork.user.js)，那份就是市场版，功能完全相同。
 
 ### Chrome 扩展
+
+> 扩展版自 2026-12-24 起暂停更新与发布，以下步骤仅适用于历史 Release（v0.11.0 及以前）。
 
 1. 下载 Release 里的 `BiliBlocker.zip` 并解压
 2. 打开 `chrome://extensions`，启用「开发者模式」
@@ -80,12 +85,14 @@
 
 题库与 UP 库由数据仓 [ConspiracyThorist/zhihu-bili-blocker](https://github.com/ConspiracyThorist/zhihu-bili-blocker)
 的 GitHub Actions 每天更新，客户端从 CDN 拉取；本地也会按 30 天窗口累积，上限 12000 条。
+视频标签按需从 B 站公开接口查询（不携带 cookie）；主接口瞬时失败时自动尝试备用接口。
 
 ## 隐私
 
 - 题库、规则、命中记录全部存在浏览器本地，不上传
 - 插件不向任何服务器上报数据；UP 库从公开的 GitHub 文件读取
 - 不申请 `cookies` 权限，读不到账号信息
+- 标签查询只请求 B 站公开接口，不携带 cookie
 
 ## 常见问题
 
@@ -108,10 +115,10 @@
 
 ```
 src/core/        与宿主无关的内核：归一、相似度、判定、剪枝、hook、扫描、规则、评论、面板、预加载、存储
-src/extension/   Chrome MV3 壳：background（唯一配置写者）/ content / page(MAIN world) / popup
+src/extension/   Chrome MV3 壳（暂停构建与发布，源码保留）：background / content / page / popup
 src/userscript/  油猴壳：同一套 core，GM_* 适配
 assets/icons/    扩展与脚本图标
-tools/           构建辅助（zip 打包）
+tools/           构建辅助
 docs/            架构说明与脚本市场附加信息
 ```
 
@@ -124,7 +131,7 @@ docs/            架构说明与脚本市场附加信息
 
 ```bash
 npm install
-npm run build      # dist/BiliBlocker.zip + 两种 user.js，并在仓库根留一份
+npm run build      # 只构建油猴版：两种 user.js，并同步到仓库根目录
 npm run typecheck
 ```
 
